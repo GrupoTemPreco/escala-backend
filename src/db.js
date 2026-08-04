@@ -1,0 +1,17 @@
+import { createClient } from '@supabase/supabase-js';
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
+
+if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+  throw new Error(
+    'Faltam variáveis de ambiente: SUPABASE_URL e/ou SUPABASE_SERVICE_ROLE_KEY. ' +
+    'Copie .env.example para .env e preencha com os valores do seu projeto Supabase.'
+  );
+}
+
+// service_role key: usada só no backend, nunca no frontend.
+// Ela ignora RLS, então o controle de acesso fica por conta desta API.
+export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
