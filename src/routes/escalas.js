@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db.js';
+import { gerarEscala, ErroGeracao } from '../services/escalaGenerator.js';
 
 const router = Router();
 
@@ -22,6 +23,93 @@ router.get('/', async (req, res) => {
 
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
+});
+
+// POST /api/escalas/gerar — motor de geração automática (Fase 2A)
+// Deve ficar antes de rotas com :id para evitar ambiguidade futura.
+router.post('/gerar', async (req, res) => {
+  const { loja_id, mes, ano, modo = 'preencher_tudo' } = req.body ?? {};
+
+  if (!loja_id || !mes || !ano) {
+    return res.status(400).json({ error: 'loja_id, mes e ano são obrigatórios' });
+  }
+  if (!['preencher_tudo', 'completar_vazios'].includes(modo)) {
+    return res.status(400).json({ error: "modo deve ser 'preencher_tudo' ou 'completar_vazios'" });
+  }
+
+  try {
+    const resultado = await gerarEscala({
+      lojaId: loja_id,
+      mes: Number(mes),
+      ano: Number(ano),
+      modo,
+    });
+    return res.json(resultado);
+  } catch (err) {
+    if (err instanceof ErroGeracao) {
+      if (err.tipo === 'CONFLITO_REGRAS') {
+        return res.status(409).json({ tipo: 'CONFLITO_REGRAS', conflitos: err.payload.conflitos ?? [] });
+      }
+      if (err.tipo === 'SEM_CANDIDATO') {
+        return res.status(422).json({
+          tipo: 'SEM_CANDIDATO',
+          dia: err.payload.dia,
+          motivo: err.payload.motivo,
+        });
+      }
+    }
+    console.error('Erro ao gerar escala:', err);
+    return res.status(500).json({ error: err.message ?? 'Erro interno do servidor' });
+  }
+});
+
+function intervaloMes(mes, ano) {
+  const inicio = `${ano}-${String(mes).padStart(2, '0')}-01`;
+  const fim = new Date(Number(ano), Number(mes), 0).toISOString().slice(0, 10);
+  return { inicio, fim };
+}
+
+// POST /api/escalas/confirmar-periodo — confirma todos os rascunhos gerados do mês
+router.post('/confirmar-periodo', async (req, res) => {
+  const { loja_id, mes, ano } = req.body ?? {};
+  if (!loja_id || !mes || !ano) {
+    return res.status(400).json({ error: 'loja_id, mes e ano são obrigatórios' });
+  }
+  const { inicio, fim } = intervaloMes(mes, ano);
+
+  const { data, error } = await supabase
+    .from('escalas')
+    .update({ confirmada: true, atualizado_em: new Date().toISOString() })
+    .eq('loja_id', loja_id)
+    .eq('origem', 'gerada')
+    .eq('confirmada', false)
+    .gte('data', inicio)
+    .lte('data', fim)
+    .select();
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data ?? []);
+});
+
+// POST /api/escalas/descartar-rascunho — apaga rascunhos gerados não confirmados do mês
+router.post('/descartar-rascunho', async (req, res) => {
+  const { loja_id, mes, ano } = req.body ?? {};
+  if (!loja_id || !mes || !ano) {
+    return res.status(400).json({ error: 'loja_id, mes e ano são obrigatórios' });
+  }
+  const { inicio, fim } = intervaloMes(mes, ano);
+
+  const { error } = await supabase
+    .from('escalas')
+    .delete()
+    .eq('loja_id', loja_id)
+    .eq('origem', 'gerada')
+    .eq('confirmada', false)
+    .gte('data', inicio)
+    .lte('data', fim);
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.status(204).send();
 });
 
 // POST /api/escalas  — marcar/editar uma célula do calendário manualmente
@@ -67,16 +155,6 @@ router.post('/:id/confirmar', async (req, res) => {
 
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
-});
-
-// POST /api/escalas/gerar — motor de geração automática
-// Ainda não implementado: essa é a lógica que vai ler as regras (fixas/variáveis)
-// e montar a escala do mês automaticamente. Por enquanto retorna 501 pra deixar
-// claro no front que essa etapa ainda está pendente.
-router.post('/gerar', async (req, res) => {
-  res.status(501).json({
-    error: 'Motor de geração automática ainda não implementado. Marque as células manualmente por enquanto.',
-  });
 });
 
 export default router;

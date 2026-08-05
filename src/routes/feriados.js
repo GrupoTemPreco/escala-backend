@@ -52,11 +52,10 @@ router.delete('/:id', async (req, res) => {
 });
 
 // PUT /api/feriados/:feriadoId/configuracao/:lojaId
-// Cria ou atualiza a configuração daquele feriado pra uma loja específica
-// (loja fecha? / conta como ponto facultativo?)
+// Cria ou atualiza a configuração daquele feriado pra uma loja específica (fecha ou não)
 router.put('/:feriadoId/configuracao/:lojaId', async (req, res) => {
   const { feriadoId, lojaId } = req.params;
-  const { loja_fecha, ponto_facultativo, observacao } = req.body;
+  const { loja_fecha, observacao } = req.body;
 
   const { data, error } = await supabase
     .from('feriados_configuracao_loja')
@@ -65,7 +64,6 @@ router.put('/:feriadoId/configuracao/:lojaId', async (req, res) => {
         feriado_id: feriadoId,
         loja_id: lojaId,
         loja_fecha: loja_fecha ?? false,
-        ponto_facultativo: ponto_facultativo ?? false,
         observacao,
       },
       { onConflict: 'feriado_id,loja_id' }

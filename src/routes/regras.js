@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../db.js';
+import { verificarConflitos } from '../services/regrasEngine.js';
 
 const router = Router();
 
@@ -41,6 +42,72 @@ router.post('/', async (req, res) => {
   res.status(201).json(data);
 });
 
+// POST /api/regras/verificar-conflitos?loja_id=
+// Roda a heurística estrutural, persiste conflitos novos como pendentes e devolve a lista.
+router.post('/verificar-conflitos', async (req, res) => {
+  const lojaId = req.query.loja_id;
+  if (!lojaId) {
+    return res.status(400).json({ error: 'loja_id é obrigatório' });
+  }
+
+  const { data: regras, error: erroRegras } = await supabase
+    .from('regras')
+    .select('*')
+    .eq('ativo', true)
+    .or(`loja_id.eq.${lojaId},loja_id.is.null`)
+    .order('prioridade', { ascending: false });
+
+  if (erroRegras) return res.status(500).json({ error: erroRegras.message });
+
+  const idsRegras = new Set((regras ?? []).map((r) => String(r.id)));
+  const detectados = verificarConflitos(regras ?? []);
+
+  const { data: pendentes, error: erroPendentes } = await supabase
+    .from('regras_conflitos')
+    .select('*, regra_a:regra_a_id(*), regra_b:regra_b_id(*)')
+    .eq('status', 'pendente')
+    .order('criado_em', { ascending: false });
+
+  if (erroPendentes) return res.status(500).json({ error: erroPendentes.message });
+
+  const pendentesDaLoja = (pendentes ?? []).filter(
+    (c) => idsRegras.has(String(c.regra_a_id)) && idsRegras.has(String(c.regra_b_id))
+  );
+
+  const paresPendentes = new Set(
+    pendentesDaLoja.map((c) => {
+      const a = String(c.regra_a_id);
+      const b = String(c.regra_b_id);
+      return a < b ? `${a}|${b}` : `${b}|${a}`;
+    })
+  );
+
+  const novos = detectados.filter((c) => {
+    const chave = `${c.regra_a_id}|${c.regra_b_id}`;
+    return !paresPendentes.has(chave);
+  });
+
+  let inseridos = [];
+  if (novos.length > 0) {
+    const { data: criados, error: erroInsert } = await supabase
+      .from('regras_conflitos')
+      .insert(
+        novos.map((c) => ({
+          regra_a_id: c.regra_a_id,
+          regra_b_id: c.regra_b_id,
+          descricao_conflito: c.descricao_conflito,
+          status: 'pendente',
+        }))
+      )
+      .select('*, regra_a:regra_a_id(*), regra_b:regra_b_id(*)');
+
+    if (erroInsert) return res.status(500).json({ error: erroInsert.message });
+    inseridos = criados ?? [];
+  }
+
+  res.json([...inseridos, ...pendentesDaLoja]);
+});
+
 // PUT /api/regras/:id
 router.put('/:id', async (req, res) => {
   const { loja_id, tipo, nome, condicao, acao, prioridade, ativo } = req.body;
@@ -69,7 +136,7 @@ router.delete('/:id', async (req, res) => {
 
 // --- Conflitos entre regras ---
 
-// GET /api/regras/conflitos?status=pendente
+// GET /api/regras/conflitos/listar?status=pendente
 router.get('/conflitos/listar', async (req, res) => {
   let query = supabase
     .from('regras_conflitos')
