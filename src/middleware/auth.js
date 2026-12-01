@@ -10,6 +10,7 @@
  */
 import { supabase } from '../db.js';
 
+export const MODULO_PERMISSAO = 'rh';
 export const ITEM_PERMISSAO = 'escala';
 const STATUS_APROVADO = 'aprovado'; // valor de shell.usuarios.status para conta liberada
 const CACHE_MS = 60 * 1000; // evita 2 consultas ao banco em cada pedido
@@ -28,7 +29,7 @@ async function identificar(token) {
   const shell = supabase.schema('shell');
   const [{ data: u, error: errU }, { data: perms, error: errP }] = await Promise.all([
     shell.from('usuarios').select('id, nome, email, status, is_admin').eq('id', uid).maybeSingle(),
-    shell.from('permissoes').select('item').eq('user_id', uid).eq('item', ITEM_PERMISSAO).limit(1),
+    shell.from('permissoes').select('item').eq('user_id', uid).eq('modulo', MODULO_PERMISSAO).eq('item', ITEM_PERMISSAO).limit(1),
   ]);
   if (errU || errP) {
     console.error('Falha ao ler permissões do Hub:', errU?.message ?? errP?.message);
