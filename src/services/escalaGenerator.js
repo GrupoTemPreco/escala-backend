@@ -17,6 +17,11 @@
  * - backtracking / swap
  * - preencher escala_id nos alertas após insert
  *
+ * Folgas: antes do loop por dia, o planejador (folgaPlanner.js) decide as folgas de cada
+ * semana — rodízio de domingo, folga fixa e folgas que faltam no dia com mais gente sobrando.
+ * Os parâmetros vêm de escala.parametros_escala (da loja, senão o geral, senão o padrão).
+ * Quem uma regra barrar num dia vira folga (não fica célula vazia).
+ *
  * Persistência: monta em memória; depois delete seletivo + insert.
  */
 
@@ -26,6 +31,9 @@ import {
   verificarConflitos,
   semanaParOuImpar,
 } from './regrasEngine.js';
+import { planejarFolgas, PARAMETROS_PADRAO } from './folgaPlanner.js';
+
+const SEMANAS_HISTORICO = 8; // quanto olhar para trás para o rodízio de domingo
 
 const DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const HORAS_POR_DIA_TRABALHO = 8; // fallback quando não há carga horária
@@ -65,6 +73,12 @@ function pad2(n) {
 
 function formatData(ano, mes, dia) {
   return `${ano}-${pad2(mes)}-${pad2(dia)}`;
+}
+
+function somarDiasISO(dataStr, n) {
+  const d = new Date(dataStr + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return formatData(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
 function ultimoDiaDoMes(ano, mes) {
@@ -107,6 +121,8 @@ async function carregarDados(lojaId, mes, ano) {
     { data: escalasExistentes, error: errEsc },
     { data: conflitosPendentes, error: errConf },
     { data: ferias, error: errFerias },
+    { data: historico, error: errHist },
+    { data: parametrosLista, error: errParams },
   ] = await Promise.all([
     supabase.from('lojas').select('*').eq('id', lojaId).single(),
     supabase
@@ -140,6 +156,16 @@ async function carregarDados(lojaId, mes, ano) {
       .eq('funcionario.loja_id', lojaId)
       .lte('data_inicio', fim)
       .gte('data_fim', inicio),
+    supabase
+      .from('escalas')
+      .select('funcionario_id, data, tipo')
+      .eq('loja_id', lojaId)
+      .gte('data', somarDiasISO(inicio, -7 * SEMANAS_HISTORICO))
+      .lte('data', somarDiasISO(inicio, -1)),
+    supabase
+      .from('parametros_escala')
+      .select('*')
+      .or(`loja_id.eq.${lojaId},loja_id.is.null`),
   ]);
 
   if (errLoja) throw new Error(errLoja.message);
@@ -149,6 +175,17 @@ async function carregarDados(lojaId, mes, ano) {
   if (errEsc) throw new Error(errEsc.message);
   if (errConf) throw new Error(errConf.message);
   if (errFerias) throw new Error(errFerias.message);
+  if (errHist) throw new Error(errHist.message);
+  if (errParams) throw new Error(errParams.message);
+
+  // Parâmetros: os da loja têm prioridade sobre o geral (loja_id null)
+  const paramGeral = (parametrosLista ?? []).find((p) => p.loja_id == null);
+  const paramLoja = (parametrosLista ?? []).find((p) => p.loja_id != null);
+  const limpar = (p) =>
+    Object.fromEntries(
+      Object.entries(p ?? {}).filter(([k, v]) => k in PARAMETROS_PADRAO && v != null)
+    );
+  const parametros = { ...PARAMETROS_PADRAO, ...limpar(paramGeral), ...limpar(paramLoja) };
   if (!loja) throw new Error('Loja não encontrada');
 
   return {
@@ -159,6 +196,8 @@ async function carregarDados(lojaId, mes, ano) {
     escalasExistentes: escalasExistentes ?? [],
     conflitosPendentes: conflitosPendentes ?? [],
     feriasPorFunc: agruparFerias(ferias ?? []),
+    historico: historico ?? [],
+    parametros,
     inicio,
     fim,
   };
@@ -883,6 +922,8 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
     escalasExistentes,
     conflitosPendentes,
     feriasPorFunc,
+    historico,
+    parametros,
     inicio,
     fim,
   } = dados;
@@ -903,6 +944,33 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
   }
 
   const funcionariosById = new Map(funcionarios.map((f) => [String(f.id), f]));
+
+  // ---- Planejamento de folgas da semana ----
+  const celulasFixas = new Map();
+  for (const h of historico) {
+    celulasFixas.set(chaveFuncDia(h.funcionario_id, String(h.data).slice(0, 10)), h.tipo);
+  }
+  for (const e of escalasExistentes) {
+    // No modo completar, tudo que existe fica. No preencher_tudo, só manual/confirmada.
+    const fica = modo === 'completar_vazios' || e.origem === 'manual' || e.confirmada === true;
+    if (fica) celulasFixas.set(chaveFuncDia(e.funcionario_id, String(e.data).slice(0, 10)), e.tipo);
+  }
+  const diasLojaFechada = new Set(
+    feriados
+      .filter((f) =>
+        (f.configuracoes ?? []).some((c) => String(c.loja_id) === String(loja.id) && c.loja_fecha === true)
+      )
+      .map((f) => String(f.data).slice(0, 10))
+  );
+  const planoFolgas = planejarFolgas({
+    funcionarios,
+    inicio,
+    fim,
+    diasLojaFechada,
+    feriasPorFunc,
+    celulasFixas,
+    parametros,
+  });
 
   const existentesPorChave = new Map();
   for (const e of escalasExistentes) {
@@ -1027,7 +1095,7 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
         continue;
       }
 
-      const folgaFixa = (func.folga_fixa_semana ?? '') === diaCtx.dia_da_semana;
+      const folgaFixa = planoFolgas.has(chaveFuncDia(fid, diaCtx.data));
       if (folgaFixa) {
         decisoes.set(fid, { tipo: 'folga', turno, folgaFixa: true });
         escalasParaInserir.push({
@@ -1125,6 +1193,22 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
       if (idx >= 0) escalasParaInserir.splice(idx, 1);
       escalasParaInserir.push(linha);
     }
+
+    // Quem continuou barrado por regra vira folga (antes ficava célula vazia)
+    for (const [fid, dec] of decisoes) {
+      if (dec.tipo !== 'bloqueado') continue;
+      escalasParaInserir.push({
+        funcionario_id: fid,
+        loja_id: lojaId,
+        data: diaCtx.data,
+        turno: dec.turno ?? null,
+        tipo: 'folga',
+        horario: null,
+        origem: 'gerada',
+        confirmada: false,
+      });
+      atualizarEstadoAposMarcacao(estadoMes, fid, diaCtx.data, 'folga', diaCtx.eh_domingo);
+    }
   }
 
   const { escalasInseridas, alertasInseridos } = await persistirResultado({
@@ -1145,6 +1229,8 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
       total_funcionarios: funcionarios.length,
       total_escalas_geradas: escalasInseridas.length,
       total_alertas: alertasInseridos.length,
+      folgas_planejadas: planoFolgas.size,
+      parametros,
     },
   };
 }

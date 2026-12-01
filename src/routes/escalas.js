@@ -3,27 +3,9 @@ import { supabase } from '../db.js';
 import { gerarEscala, ErroGeracao } from '../services/escalaGenerator.js';
 import { gerarPdfEscala, PdfEscalaErro } from '../services/pdfEscala.js';
 import { horarioParaTipo, normalizarHorario } from '../utils/horario.js';
+import { registrarEdicao } from '../services/edicoes.js';
 
 const router = Router();
-
-/**
- * Registra uma edição manual em escala.edicoes (base para a IA aprender com os ajustes do RH).
- * Nunca derruba a requisição: se falhar, só loga.
- */
-async function registrarEdicao({ funcionario_id, loja_id, data, antes, depois }) {
-  const resumo = (c) => (c ? { tipo: c.tipo, horario: c.horario ?? null, origem: c.origem ?? null } : null);
-  const a = resumo(antes);
-  const d = resumo(depois);
-  if (a && d && a.tipo === d.tipo && a.horario === d.horario) return; // nada mudou
-  const { error } = await supabase.from('edicoes').insert([{
-    funcionario_id,
-    loja_id,
-    data: String(data).slice(0, 10),
-    antes: a,
-    depois: d ? { tipo: d.tipo, horario: d.horario } : null,
-  }]);
-  if (error) console.error('Falha ao registrar edição:', error.message);
-}
 
 // GET /api/escalas?loja_id=1&mes=9&ano=2026
 router.get('/', async (req, res) => {

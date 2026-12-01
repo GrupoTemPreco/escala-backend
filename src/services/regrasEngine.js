@@ -41,6 +41,7 @@ const TIPO_ATRIBUTO = {
     turno_principal: 'text',
     folga_fixa: 'text',
     carga_horaria: 'number',
+    regime_jornada: 'text',
     identidade: 'text',
     loja: 'text',
     pode_cobrir_outras_lojas: 'boolean',
@@ -88,7 +89,7 @@ const ACOES_OPOSTAS = new Set([
   'exigir|limitar_quantidade',
 ]);
 
-function tipoAtributo(subject, attribute) {
+export function tipoAtributo(subject, attribute) {
   return TIPO_ATRIBUTO[subject]?.[attribute] ?? null;
 }
 
