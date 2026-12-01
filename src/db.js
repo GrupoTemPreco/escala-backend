@@ -18,4 +18,6 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 // Lojas vêm de public.empresas, expostas pela view escala.lojas.
 export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   db: { schema: 'escala' },
+  // Servidor: não guarda sessão (o token de cada usuário chega em cada pedido)
+  auth: { persistSession: false, autoRefreshToken: false },
 });

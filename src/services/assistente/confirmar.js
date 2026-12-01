@@ -14,8 +14,10 @@ async function q(promise) {
 }
 
 const EXECUTA = {
-  async regra(p) {
-    const [criada] = await q(supabase.from('regras').insert([p]).select());
+  async regra(p, usuario) {
+    const [criada] = await q(
+      supabase.from('regras').insert([{ ...p, criado_por: usuario?.id ?? null, criado_por_nome: usuario?.nome ?? null }]).select()
+    );
     return { regra_id: criada.id, mensagem: `Regra "${criada.nome}" criada.` };
   },
 
@@ -45,7 +47,7 @@ const EXECUTA = {
     }
   },
 
-  async alterar_celulas(p) {
+  async alterar_celulas(p, usuario) {
     const feitas = [];
     for (const a of p.alteracoes) {
       let horarioPedido = a.horario ?? null;
@@ -75,14 +77,14 @@ const EXECUTA = {
           )
           .select()
       );
-      await registrarEdicao({ funcionario_id: a.funcionario_id, loja_id: p.loja_id, data: a.data, antes: anterior, depois: nova });
+      await registrarEdicao({ funcionario_id: a.funcionario_id, loja_id: p.loja_id, data: a.data, antes: anterior, depois: nova, usuario });
       feitas.push(`${a.data} → ${a.tipo}`);
     }
     return { mensagem: `${feitas.length} dia(s) alterado(s).`, feitas };
   },
 };
 
-export async function confirmarProposta(id) {
+export async function confirmarProposta(id, usuario) {
   const [prop] = await q(supabase.from('ia_propostas').select('*').eq('id', id));
   if (!prop) return { status: 404, corpo: { error: 'Proposta não encontrada' } };
   if (prop.status !== 'pendente') return { status: 409, corpo: { error: `Proposta já está ${prop.status}` } };
@@ -90,22 +92,43 @@ export async function confirmarProposta(id) {
   let resultado;
   let status = 'confirmada';
   try {
-    resultado = await EXECUTA[prop.tipo](prop.payload);
+    resultado = await EXECUTA[prop.tipo](prop.payload, usuario);
     if (resultado?.falhou) status = 'erro';
   } catch (err) {
     resultado = { erro: err.message };
     status = 'erro';
   }
   await q(
-    supabase.from('ia_propostas').update({ status, resultado, decidido_em: new Date().toISOString() }).eq('id', id).select()
+    supabase
+      .from('ia_propostas')
+      .update({
+        status,
+        resultado,
+        decidido_em: new Date().toISOString(),
+        decidido_por: usuario?.id ?? null,
+        decidido_por_nome: usuario?.nome ?? null,
+      })
+      .eq('id', id)
+      .select()
   );
   return { status: 200, corpo: { proposta_id: id, tipo: prop.tipo, status, resultado, conversa_id: prop.conversa_id } };
 }
 
-export async function descartarProposta(id) {
+export async function descartarProposta(id, usuario) {
   const [prop] = await q(supabase.from('ia_propostas').select('id, status, conversa_id').eq('id', id));
   if (!prop) return { status: 404, corpo: { error: 'Proposta não encontrada' } };
   if (prop.status !== 'pendente') return { status: 409, corpo: { error: `Proposta já está ${prop.status}` } };
-  await q(supabase.from('ia_propostas').update({ status: 'descartada', decidido_em: new Date().toISOString() }).eq('id', id).select());
+  await q(
+    supabase
+      .from('ia_propostas')
+      .update({
+        status: 'descartada',
+        decidido_em: new Date().toISOString(),
+        decidido_por: usuario?.id ?? null,
+        decidido_por_nome: usuario?.nome ?? null,
+      })
+      .eq('id', id)
+      .select()
+  );
   return { status: 200, corpo: { proposta_id: id, status: 'descartada', conversa_id: prop.conversa_id } };
 }

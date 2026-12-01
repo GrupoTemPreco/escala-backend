@@ -34,6 +34,8 @@ router.post('/', async (req, res) => {
       tipo, nome, condicao, acao,
       prioridade: prioridade ?? 0,
       ativo: ativo ?? true,
+      criado_por: req.usuario?.id ?? null,
+      criado_por_nome: req.usuario?.nome ?? null,
     }])
     .select()
     .single();

@@ -10,14 +10,34 @@ import escalasRouter from './routes/escalas.js';
 import perfisVendaRouter from './routes/perfisVenda.js';
 import feriasRouter from './routes/ferias.js';
 import assistenteRouter from './routes/assistente.js';
+import { exigirUsuario } from './middleware/auth.js';
 
 dotenv.config();
 
 const app = express();
-app.use(cors());
+
+// Só o frontend da Escala (e o dev local) pode chamar este backend pelo navegador.
+// CORS_ORIGENS na Vercel: lista separada por vírgula. Sem a variável, usa o padrão abaixo.
+const origensPermitidas = (process.env.CORS_ORIGENS || 'https://escala-frontend-indol.vercel.app,http://localhost:5173')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(
+  cors({
+    origin: (origem, cb) => cb(null, !origem || origensPermitidas.includes(origem)),
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
 app.use(express.json());
 
+// Única rota sem login
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+
+// Daqui para baixo, tudo exige usuário do Hub com permissão "escala"
+app.use('/api', exigirUsuario);
+
+// Quem sou eu (o frontend usa para mostrar opções de admin)
+app.get('/api/eu', (req, res) => res.json(req.usuario));
 
 app.use('/api/lojas', lojasRouter);
 app.use('/api/funcionarios', funcionariosRouter);

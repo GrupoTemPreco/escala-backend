@@ -3,6 +3,7 @@ import { supabase } from '../db.js';
 import { responder } from '../services/assistente/agente.js';
 import { confirmarProposta, descartarProposta } from '../services/assistente/confirmar.js';
 import { custoEstimado, modeloAtual } from '../services/assistente/llm.js';
+import { exigirAdmin } from '../middleware/auth.js';
 
 const router = Router();
 const MODOS = ['duvidas', 'regras', 'escala'];
@@ -11,6 +12,19 @@ async function q(promise) {
   const { data, error } = await promise;
   if (error) throw new Error(error.message);
   return data ?? [];
+}
+
+/**
+ * Busca a conversa e confere o acesso: o dono sempre; admin também vê as dos outros.
+ * Conversa oculta só o admin vê. Devolve null se não puder.
+ */
+async function conversaPermitida(id, usuario) {
+  const [c] = await q(supabase.from('ia_conversas').select('*').eq('id', id));
+  if (!c) return null;
+  const dono = c.user_id === usuario.id;
+  if (!dono && !usuario.isAdmin) return null;
+  if (c.oculta && !usuario.isAdmin) return null;
+  return { ...c, dono };
 }
 
 /**
@@ -46,7 +60,10 @@ router.post('/conversas', async (req, res, next) => {
   try {
     const modo = MODOS.includes(req.body?.modo) ? req.body.modo : 'duvidas';
     const [c] = await q(
-      supabase.from('ia_conversas').insert([{ loja_id: req.body?.loja_id ?? null, modo }]).select()
+      supabase
+        .from('ia_conversas')
+        .insert([{ loja_id: req.body?.loja_id ?? null, modo, user_id: req.usuario.id, user_nome: req.usuario.nome }])
+        .select()
     );
     res.status(201).json(c);
   } catch (err) {
@@ -54,10 +71,34 @@ router.post('/conversas', async (req, res, next) => {
   }
 });
 
-// GET /api/assistente/conversas — últimas 20
+// GET /api/assistente/conversas — últimas 30 (as suas; admin vê de todos)
 router.get('/conversas', async (req, res, next) => {
   try {
-    res.json(await q(supabase.from('ia_conversas').select('*').order('atualizado_em', { ascending: false }).limit(20)));
+    let query = supabase
+      .from('ia_conversas')
+      .select('*')
+      .eq('oculta', false)
+      .order('atualizado_em', { ascending: false })
+      .limit(30);
+    if (!req.usuario.isAdmin) query = query.eq('user_id', req.usuario.id);
+    res.json(await q(query));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/assistente/conversas/:id/ocultar — só admin. Some da lista, mas continua salva no banco.
+router.patch('/conversas/:id/ocultar', exigirAdmin, async (req, res, next) => {
+  try {
+    const [c] = await q(
+      supabase
+        .from('ia_conversas')
+        .update({ oculta: true, oculta_por: req.usuario.id, oculta_em: new Date().toISOString() })
+        .eq('id', req.params.id)
+        .select('id')
+    );
+    if (!c) return res.status(404).json({ error: 'Conversa não encontrada' });
+    res.json({ id: c.id, oculta: true });
   } catch (err) {
     next(err);
   }
@@ -66,7 +107,7 @@ router.get('/conversas', async (req, res, next) => {
 // GET /api/assistente/conversas/:id — mensagens para a tela + propostas
 router.get('/conversas/:id', async (req, res, next) => {
   try {
-    const [conversa] = await q(supabase.from('ia_conversas').select('*').eq('id', req.params.id));
+    const conversa = await conversaPermitida(req.params.id, req.usuario);
     if (!conversa) return res.status(404).json({ error: 'Conversa não encontrada' });
     const [linhas, propostas] = await Promise.all([
       q(supabase.from('ia_mensagens').select('id, papel, conteudo, criado_em').eq('conversa_id', req.params.id).order('id')),
@@ -85,8 +126,9 @@ router.post('/conversas/:id/mensagens', async (req, res, next) => {
     if (!texto) return res.status(400).json({ error: 'Escreva uma mensagem.' });
     if (texto.length > 4000) return res.status(400).json({ error: 'Mensagem muito longa.' });
 
-    const [conversa] = await q(supabase.from('ia_conversas').select('*').eq('id', req.params.id));
+    const conversa = await conversaPermitida(req.params.id, req.usuario);
     if (!conversa) return res.status(404).json({ error: 'Conversa não encontrada' });
+    if (!conversa.dono) return res.status(403).json({ error: 'Esta conversa é de outra pessoa. Abra uma nova.' });
 
     const linhas = await q(
       supabase.from('ia_mensagens').select('papel, conteudo').eq('conversa_id', conversa.id).order('id')
@@ -96,7 +138,7 @@ router.post('/conversas/:id/mensagens', async (req, res, next) => {
     const { novas, texto: resposta, propostas } = await responder({
       historico,
       texto,
-      contexto: { ...(req.body?.contexto ?? {}), modo: conversa.modo },
+      contexto: { ...(req.body?.contexto ?? {}), modo: conversa.modo, usuario_nome: req.usuario.nome },
       conversaId: conversa.id,
     });
 
@@ -154,10 +196,18 @@ async function anotarDecisao(conversaId, texto) {
   );
 }
 
+// A proposta só pode ser decidida por quem pode ver a conversa dela
+async function propostaPermitida(id, usuario) {
+  const [p] = await q(supabase.from('ia_propostas').select('id, conversa_id').eq('id', id));
+  if (!p) return false;
+  return !!(await conversaPermitida(p.conversa_id, usuario));
+}
+
 // POST /api/assistente/propostas/:id/confirmar
 router.post('/propostas/:id/confirmar', async (req, res, next) => {
   try {
-    const r = await confirmarProposta(req.params.id);
+    if (!(await propostaPermitida(req.params.id, req.usuario))) return res.status(404).json({ error: 'Proposta não encontrada' });
+    const r = await confirmarProposta(req.params.id, req.usuario);
     if (r.status === 200) {
       await anotarDecisao(r.corpo.conversa_id, `O usuário CONFIRMOU a proposta ${r.corpo.proposta_id} (${r.corpo.tipo}). Resultado: ${JSON.stringify(r.corpo.resultado)}`);
     }
@@ -170,7 +220,8 @@ router.post('/propostas/:id/confirmar', async (req, res, next) => {
 // POST /api/assistente/propostas/:id/descartar
 router.post('/propostas/:id/descartar', async (req, res, next) => {
   try {
-    const r = await descartarProposta(req.params.id);
+    if (!(await propostaPermitida(req.params.id, req.usuario))) return res.status(404).json({ error: 'Proposta não encontrada' });
+    const r = await descartarProposta(req.params.id, req.usuario);
     if (r.status === 200) await anotarDecisao(r.corpo.conversa_id, `O usuário DESCARTOU a proposta ${r.corpo.proposta_id}.`);
     res.status(r.status).json(r.corpo);
   } catch (err) {

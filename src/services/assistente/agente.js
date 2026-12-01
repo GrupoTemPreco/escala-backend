@@ -33,6 +33,7 @@ function contextoEmTexto(contexto) {
   if (contexto.mes && contexto.ano) partes.push(`mês na tela: ${String(contexto.mes).padStart(2, '0')}/${contexto.ano}`);
   if (contexto.tela) partes.push(`tela: ${contexto.tela}`);
   if (contexto.modo) partes.push(`o usuário escolheu: ${contexto.modo}`);
+  if (contexto.usuario_nome) partes.push(`quem está falando: ${contexto.usuario_nome}`);
   partes.push(`hoje: ${new Date().toISOString().slice(0, 10)}`);
   return `[contexto: ${partes.join('; ')}]\n`;
 }

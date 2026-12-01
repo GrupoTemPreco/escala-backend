@@ -183,7 +183,7 @@ router.post('/', async (req, res) => {
     .single();
 
   if (error) return res.status(500).json({ error: error.message });
-  await registrarEdicao({ funcionario_id, loja_id, data: dataEscala, antes: anterior, depois: data });
+  await registrarEdicao({ funcionario_id, loja_id, data: dataEscala, antes: anterior, depois: data, usuario: req.usuario });
   res.status(201).json(data);
 });
 
@@ -254,6 +254,7 @@ router.patch('/:id', async (req, res) => {
     data: atual.data,
     antes: atual,
     depois: data,
+    usuario: req.usuario,
   });
   res.json(data);
 });
@@ -276,6 +277,7 @@ router.delete('/:id', async (req, res) => {
       data: anterior.data,
       antes: anterior,
       depois: null,
+      usuario: req.usuario,
     });
   }
   res.status(204).send();
