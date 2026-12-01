@@ -243,7 +243,9 @@ function avaliarUmaCondicao(item, contexto) {
  */
 export function avaliarCondicao(condicao, contexto) {
   const lista = condicao?.conditions;
-  if (!Array.isArray(lista) || lista.length === 0) return false;
+  if (!Array.isArray(lista)) return false;
+  // Sem condição = vale sempre (ex.: "ninguém faz hora extra").
+  if (lista.length === 0) return true;
 
   let resultado = avaliarUmaCondicao(lista[0], contexto);
 

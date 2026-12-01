@@ -8,6 +8,7 @@ import feriadosRouter from './routes/feriados.js';
 import regrasRouter from './routes/regras.js';
 import escalasRouter from './routes/escalas.js';
 import perfisVendaRouter from './routes/perfisVenda.js';
+import feriasRouter from './routes/ferias.js';
 
 dotenv.config();
 
@@ -23,13 +24,18 @@ app.use('/api/feriados', feriadosRouter);
 app.use('/api/regras', regrasRouter);
 app.use('/api/escalas', escalasRouter);
 app.use('/api/perfis-venda', perfisVendaRouter);
+app.use('/api/ferias', feriasRouter);
 
 app.use((req, res) => res.status(404).json({ error: 'Rota não encontrada' }));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(500).json({ error: 'Erro interno do servidor' });
+  const message =
+    err && typeof err.message === 'string' && err.message.trim() && !/supabase|eyJ|service_role|apikey/i.test(err.message)
+      ? err.message
+      : 'Erro interno do servidor';
+  res.status(500).json({ error: message });
 });
 
 export default app;

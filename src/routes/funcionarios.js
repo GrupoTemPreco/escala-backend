@@ -1,11 +1,14 @@
 import { Router } from 'express';
 import { supabase } from '../db.js';
+import { normalizarHorario } from '../utils/horario.js';
 
 const router = Router();
 
+const REGIMES = ['6x1', '5x2'];
+
+// loja não vem por join: ela está em public.empresas (outro schema) e o front só usa loja_id
 const SELECT_COM_RELACOES = `
   *,
-  loja:loja_id ( id, nome ),
   perfil_venda:perfil_venda_id ( id, nome )
 `;
 
@@ -38,11 +41,22 @@ router.post('/', async (req, res) => {
   const {
     nome, matricula, loja_id, cargo, perfil_venda_id, turno_principal,
     carga_horaria_semanal, folga_fixa_semana, pode_cobrir_outras_lojas,
-    status, telefone,
+    status, telefone, horario_padrao, regime_jornada,
   } = req.body;
+
+  if (regime_jornada !== undefined && !REGIMES.includes(regime_jornada)) {
+    return res.status(400).json({ error: `regime_jornada deve ser ${REGIMES.join(' ou ')}` });
+  }
 
   if (!nome || !loja_id) {
     return res.status(400).json({ error: 'nome e loja_id são obrigatórios' });
+  }
+
+  let horarioPadraoNorm;
+  try {
+    horarioPadraoNorm = normalizarHorario(horario_padrao);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
   }
 
   const { data, error } = await supabase
@@ -52,6 +66,8 @@ router.post('/', async (req, res) => {
       carga_horaria_semanal, folga_fixa_semana,
       pode_cobrir_outras_lojas: pode_cobrir_outras_lojas ?? false,
       status: status ?? 'ativo', telefone,
+      horario_padrao: horarioPadraoNorm,
+      regime_jornada: regime_jornada ?? '6x1',
     }])
     .select(SELECT_COM_RELACOES)
     .single();
@@ -65,8 +81,19 @@ router.put('/:id', async (req, res) => {
   const {
     nome, matricula, loja_id, cargo, perfil_venda_id, turno_principal,
     carga_horaria_semanal, folga_fixa_semana, pode_cobrir_outras_lojas,
-    status, telefone,
+    status, telefone, horario_padrao, regime_jornada,
   } = req.body;
+
+  if (regime_jornada !== undefined && !REGIMES.includes(regime_jornada)) {
+    return res.status(400).json({ error: `regime_jornada deve ser ${REGIMES.join(' ou ')}` });
+  }
+
+  let horarioPadraoNorm;
+  try {
+    horarioPadraoNorm = normalizarHorario(horario_padrao);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
 
   const { data, error } = await supabase
     .from('funcionarios')
@@ -74,6 +101,9 @@ router.put('/:id', async (req, res) => {
       nome, matricula, loja_id, cargo, perfil_venda_id, turno_principal,
       carga_horaria_semanal, folga_fixa_semana, pode_cobrir_outras_lojas,
       status, telefone,
+      horario_padrao: horarioPadraoNorm,
+      regime_jornada,
+      atualizado_em: new Date().toISOString(),
     })
     .eq('id', req.params.id)
     .select(SELECT_COM_RELACOES)

@@ -7,7 +7,9 @@
  *   C → gerar_alerta
  *   D → validar/completar `exigir` (não trava; alerta se falhar)
  *
- * Assunção: 1 dia de trabalho = 8h (para horas_extras).
+ * Horas por dia (para horas_extras) = carga_horaria_semanal / dias do regime
+ *   (6x1 → 6 dias, 5x2 → 5 dias). Sem carga cadastrada, usa 8h.
+ * Férias (escala.ferias) viram células 'ferias' e o funcionário não entra no dia.
  *
  * TODOs documentados (não inventar):
  * - exigir/cargo_especifico sem cargo na condição nem detail ∈ cargos conhecidos
@@ -26,7 +28,19 @@ import {
 } from './regrasEngine.js';
 
 const DIAS_SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
-const HORAS_POR_DIA_TRABALHO = 8;
+const HORAS_POR_DIA_TRABALHO = 8; // fallback quando não há carga horária
+const DIAS_POR_REGIME = { '6x1': 6, '5x2': 5 };
+
+function horasPorDia(funcionario) {
+  const carga = Number(funcionario?.carga_horaria_semanal ?? 0);
+  const dias = DIAS_POR_REGIME[funcionario?.regime_jornada] ?? 6;
+  if (!carga || Number.isNaN(carga)) return HORAS_POR_DIA_TRABALHO;
+  return carga / dias;
+}
+
+function emFerias(periodos, dataStr) {
+  return (periodos ?? []).some((p) => p.data_inicio <= dataStr && p.data_fim >= dataStr);
+}
 const CARGOS_CONHECIDOS = new Set([
   'Balconista',
   'Farmacêutico',
@@ -92,6 +106,7 @@ async function carregarDados(lojaId, mes, ano) {
     { data: regras, error: errRegras },
     { data: escalasExistentes, error: errEsc },
     { data: conflitosPendentes, error: errConf },
+    { data: ferias, error: errFerias },
   ] = await Promise.all([
     supabase.from('lojas').select('*').eq('id', lojaId).single(),
     supabase
@@ -119,6 +134,12 @@ async function carregarDados(lojaId, mes, ano) {
       .from('regras_conflitos')
       .select('*')
       .eq('status', 'pendente'),
+    supabase
+      .from('ferias')
+      .select('funcionario_id, data_inicio, data_fim, funcionario:funcionario_id!inner(loja_id)')
+      .eq('funcionario.loja_id', lojaId)
+      .lte('data_inicio', fim)
+      .gte('data_fim', inicio),
   ]);
 
   if (errLoja) throw new Error(errLoja.message);
@@ -127,6 +148,7 @@ async function carregarDados(lojaId, mes, ano) {
   if (errRegras) throw new Error(errRegras.message);
   if (errEsc) throw new Error(errEsc.message);
   if (errConf) throw new Error(errConf.message);
+  if (errFerias) throw new Error(errFerias.message);
   if (!loja) throw new Error('Loja não encontrada');
 
   return {
@@ -136,9 +158,23 @@ async function carregarDados(lojaId, mes, ano) {
     regras: regras ?? [],
     escalasExistentes: escalasExistentes ?? [],
     conflitosPendentes: conflitosPendentes ?? [],
+    feriasPorFunc: agruparFerias(ferias ?? []),
     inicio,
     fim,
   };
+}
+
+function agruparFerias(lista) {
+  const mapa = new Map();
+  for (const f of lista) {
+    const fid = String(f.funcionario_id);
+    if (!mapa.has(fid)) mapa.set(fid, []);
+    mapa.get(fid).push({
+      data_inicio: String(f.data_inicio).slice(0, 10),
+      data_fim: String(f.data_fim).slice(0, 10),
+    });
+  }
+  return mapa;
 }
 
 function perfilSlug(func) {
@@ -198,6 +234,7 @@ function montarContexto({ funcionario, loja, diaCtx, turno }) {
       turno_principal: funcionario.turno_principal ?? 'manha',
       folga_fixa: funcionario.folga_fixa_semana ?? '',
       carga_horaria: funcionario.carga_horaria_semanal ?? 0,
+      regime_jornada: funcionario.regime_jornada ?? '6x1',
       pode_cobrir_outras_lojas: !!funcionario.pode_cobrir_outras_lojas,
     },
     loja: {
@@ -248,12 +285,12 @@ function inicioSemanaSegunda(dataStr) {
   return formatData(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
 
-function horasTrabalhoNaSemana(estadoMes, funcionarioId, dataStr) {
+function horasTrabalhoNaSemana(estadoMes, funcionarioId, dataStr, horasDia = HORAS_POR_DIA_TRABALHO) {
   const ini = inicioSemanaSegunda(dataStr);
   const dias = estadoMes.diasTrabalhoPorFunc.get(funcionarioId) ?? [];
   let horas = 0;
   for (const dia of dias) {
-    if (dia >= ini && dia <= dataStr) horas += HORAS_POR_DIA_TRABALHO;
+    if (dia >= ini && dia <= dataStr) horas += horasDia;
   }
   return horas;
 }
@@ -369,13 +406,14 @@ function avaliarLimites(regras, ctx, estadoMes, funcionarioId, { escaladosHoje, 
     } else if (target === 'horas_extras') {
       // 1 dia trabalho = HORAS_POR_DIA_TRABALHO; extras = horasSemana - carga_horaria
       const carga = Number(funcionario.carga_horaria_semanal ?? ctx.funcionario.carga_horaria ?? 0);
-      const horasAteOntem = horasTrabalhoNaSemana(estadoMes, funcionarioId, ctx.dia.data);
-      // ainda não conta hoje; se trabalhar hoje:
-      const horasComHoje = horasAteOntem + HORAS_POR_DIA_TRABALHO;
+      const hDia = horasPorDia(funcionario);
+      const horasAteOntem = horasTrabalhoNaSemana(estadoMes, funcionarioId, ctx.dia.data, hDia);
+      // ainda não conta hoje; se trabalhar hoje (com folga de arredondamento):
+      const horasComHoje = horasAteOntem + hDia;
       const extras = Math.max(0, horasComHoje - carga);
-      if (extras > quantity) {
+      if (extras > quantity + 0.01) {
         atingiu = true;
-        msg = `Limite de horas extras (${quantity}h; 1 dia=${HORAS_POR_DIA_TRABALHO}h)`;
+        msg = `Limite de horas extras (${quantity}h; 1 dia=${hDia.toFixed(2).replace(/\.00$/, '')}h)`;
       }
     } else if (target === 'funcionarios_por_dia') {
       const n = escaladosHoje.filter((e) => e.tipo === 'trabalho').length;
@@ -711,8 +749,9 @@ function completarCandidatos({
     if (added >= faltam) break;
     const fid = String(f.id);
     const dec = decisoes.get(fid);
-    if (dec?.tipo === 'trabalho') continue;
-    if (dec?.folgaFixa) continue;
+    // Só promove quem ficou bloqueado por regra. Férias, atestado, falta,
+    // folga fixa e células já marcadas nunca viram trabalho aqui.
+    if (dec && dec.tipo !== 'bloqueado') continue;
 
     const turno = f.turno_principal ?? 'manha';
     if (turnoFiltro && turno !== turnoFiltro) continue;
@@ -751,6 +790,7 @@ function completarCandidatos({
       data: diaCtx.data,
       turno,
       tipo: 'trabalho',
+      horario: f.horario_padrao ?? null,
       origem: 'gerada',
       confirmada: false,
     });
@@ -835,8 +875,17 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
   }
 
   const dados = await carregarDados(lojaId, Number(mes), Number(ano));
-  const { loja, funcionarios, feriados, regras, escalasExistentes, conflitosPendentes, inicio, fim } =
-    dados;
+  const {
+    loja,
+    funcionarios,
+    feriados,
+    regras,
+    escalasExistentes,
+    conflitosPendentes,
+    feriasPorFunc,
+    inicio,
+    fim,
+  } = dados;
 
   const idsRegras = new Set(regras.map((r) => String(r.id)));
   const detectados = verificarConflitos(regras);
@@ -909,16 +958,18 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
           continue;
         }
 
+        const tipoFechado = emFerias(feriasPorFunc.get(fid), diaCtx.data) ? 'ferias' : 'folga';
         escalasParaInserir.push({
           funcionario_id: fid,
           loja_id: lojaId,
           data: diaCtx.data,
           turno: func.turno_principal ?? null,
-          tipo: 'folga',
+          tipo: tipoFechado,
+          horario: null,
           origem: 'gerada',
           confirmada: false,
         });
-        atualizarEstadoAposMarcacao(estadoMes, fid, diaCtx.data, 'folga', diaCtx.eh_domingo);
+        atualizarEstadoAposMarcacao(estadoMes, fid, diaCtx.data, tipoFechado, diaCtx.eh_domingo);
       }
       continue;
     }
@@ -960,6 +1011,22 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
       const turno = func.turno_principal ?? 'manha';
       const ctx = montarContexto({ funcionario: func, loja, diaCtx, turno });
 
+      if (emFerias(feriasPorFunc.get(fid), diaCtx.data)) {
+        decisoes.set(fid, { tipo: 'ferias', turno, folgaFixa: false });
+        escalasParaInserir.push({
+          funcionario_id: fid,
+          loja_id: lojaId,
+          data: diaCtx.data,
+          turno,
+          tipo: 'ferias',
+          horario: null,
+          origem: 'gerada',
+          confirmada: false,
+        });
+        atualizarEstadoAposMarcacao(estadoMes, fid, diaCtx.data, 'ferias', diaCtx.eh_domingo);
+        continue;
+      }
+
       const folgaFixa = (func.folga_fixa_semana ?? '') === diaCtx.dia_da_semana;
       if (folgaFixa) {
         decisoes.set(fid, { tipo: 'folga', turno, folgaFixa: true });
@@ -969,6 +1036,7 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
           data: diaCtx.data,
           turno,
           tipo: 'folga',
+          horario: null,
           origem: 'gerada',
           confirmada: false,
         });
@@ -1020,6 +1088,7 @@ export async function gerarEscala({ lojaId, mes, ano, modo = 'preencher_tudo' })
         data: diaCtx.data,
         turno,
         tipo: 'trabalho',
+        horario: func.horario_padrao ?? null,
         origem: 'gerada',
         confirmada: false,
       });

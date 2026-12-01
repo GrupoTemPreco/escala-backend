@@ -14,4 +14,8 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
 
 // service_role key: usada só no backend, nunca no frontend.
 // Ela ignora RLS, então o controle de acesso fica por conta desta API.
-export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+// Banco unificado: todas as tabelas da Escala ficam no schema "escala".
+// Lojas vêm de public.empresas, expostas pela view escala.lojas.
+export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+  db: { schema: 'escala' },
+});

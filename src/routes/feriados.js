@@ -44,6 +44,39 @@ router.post('/', async (req, res) => {
   res.status(201).json(data);
 });
 
+// PUT /api/feriados/:id — edita feriado personalizado
+router.put('/:id', async (req, res) => {
+  const { data: existente, error: erroBusca } = await supabase
+    .from('feriados')
+    .select('id, personalizado')
+    .eq('id', req.params.id)
+    .single();
+
+  if (erroBusca) return res.status(500).json({ error: erroBusca.message });
+  if (!existente) return res.status(404).json({ error: 'Feriado não encontrado' });
+  if (existente.personalizado === false) {
+    return res.status(403).json({ error: 'Feriados oficiais não podem ser editados' });
+  }
+
+  const { data: reqData, nome, tipo, estado, recorrente } = req.body;
+  const patch = {};
+  if (reqData !== undefined) patch.data = reqData;
+  if (nome !== undefined) patch.nome = nome;
+  if (tipo !== undefined) patch.tipo = tipo;
+  if (estado !== undefined) patch.estado = estado;
+  if (recorrente !== undefined) patch.recorrente = recorrente;
+
+  const { data, error } = await supabase
+    .from('feriados')
+    .update(patch)
+    .eq('id', req.params.id)
+    .select()
+    .single();
+
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
+
 // DELETE /api/feriados/:id
 router.delete('/:id', async (req, res) => {
   const { error } = await supabase.from('feriados').delete().eq('id', req.params.id);
