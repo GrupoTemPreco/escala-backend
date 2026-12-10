@@ -6,7 +6,7 @@ import { banco, q } from '../../dados/banco.js';
 import { paraLinha, paraMotor, TABELAS } from '../../dados/mapa.js';
 import { ESQUEMAS, validar } from '../../dados/validacao.js';
 import { registrar } from '../../dados/historico.js';
-import { exigirAdmin } from '../../middleware/auth.js';
+import { exigirGestor } from '../../middleware/auth.js';
 
 const slug = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
   .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
@@ -29,7 +29,7 @@ function rotasDe(nome, cfg) {
   const r = Router();
   const def = deNome(nome);
   const chave = def.chave;
-  const escrita = cfg.soAdmin ? [exigirAdmin] : [];
+  const escrita = cfg.soAdmin ? [exigirGestor] : [];
 
   async function lerUm(id) {
     const db = await banco();

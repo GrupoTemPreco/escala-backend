@@ -7,7 +7,7 @@ import escalas from './escalas.js';
 import { banco, q } from '../../dados/banco.js';
 import { registrar } from '../../dados/historico.js';
 import { validar } from '../../dados/validacao.js';
-import { exigirAdmin } from '../../middleware/auth.js';
+import { exigirGestor } from '../../middleware/auth.js';
 import { REGRAS_PADRAO } from '../../motor/index.js';
 
 const v2 = Router();
@@ -31,7 +31,7 @@ v2.get('/regras', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-v2.put('/regras', exigirAdmin, async (req, res, next) => {
+v2.put('/regras', exigirGestor, async (req, res, next) => {
   try {
     const { justificativa, atualizadoEm, atualizadoPor, padrao, ...corpo } = req.body || {};
     const valor = validar(esqRegras, corpo);

@@ -14,7 +14,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'teste';
 
 const require = createRequire(import.meta.url);
 const seed = require('./fixtures/seed.cjs');
-let srv, base, db, usuario = { id: null, nome: 'Teste RH', isAdmin: false };
+let srv, base, db, usuario = { id: null, nome: 'Teste RH', isAdmin: false, podeConfigurar: false };
 
 async function api(metodo, caminho, corpo) {
   const r = await fetch(base + caminho, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
@@ -91,13 +91,13 @@ test('validação: dados errados voltam 400 com a explicação', { skip: pular }
   assert.equal(o.status, 400);
 });
 
-test('regras da rede: só admin altera', { skip: pular }, async () => {
+test('regras da rede: só admin ou responsável pelo RH altera', { skip: pular }, async () => {
   const atual = (await api('GET', '/regras')).corpo;
   const neg = await api('PUT', '/regras', { ...atual, maxDiasSeguidos: 5 });
   assert.equal(neg.status, 403);
-  usuario = { ...usuario, isAdmin: true };
+  usuario = { ...usuario, podeConfigurar: true };
   const ok = await api('PUT', '/regras', { ...atual, maxDiasSeguidos: 6, justificativa: 'teste' });
-  usuario = { ...usuario, isAdmin: false };
+  usuario = { ...usuario, podeConfigurar: false };
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
 });
 
