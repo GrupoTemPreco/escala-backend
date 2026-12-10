@@ -10,6 +10,7 @@ import escalasRouter from './routes/escalas.js';
 import perfisVendaRouter from './routes/perfisVenda.js';
 import feriasRouter from './routes/ferias.js';
 import assistenteRouter from './routes/assistente.js';
+import v2Router from './routes/v2/index.js';
 import { exigirUsuario } from './middleware/auth.js';
 
 dotenv.config();
@@ -47,17 +48,21 @@ app.use('/api/escalas', escalasRouter);
 app.use('/api/perfis-venda', perfisVendaRouter);
 app.use('/api/ferias', feriasRouter);
 app.use('/api/assistente', assistenteRouter);
+// Modelo novo (sistema da Larissa). Convive com as rotas acima até a virada.
+app.use('/api/v2', v2Router);
 
 app.use((req, res) => res.status(404).json({ error: 'Rota não encontrada' }));
 
 // eslint-disable-next-line no-unused-vars
 app.use((err, req, res, next) => {
-  console.error(err);
+  // Erros com status (validação 400, não encontrado 404, conflito 409, regra 422) voltam com a própria mensagem
+  const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status >= 500) console.error(err);
   const message =
     err && typeof err.message === 'string' && err.message.trim() && !/supabase|eyJ|service_role|apikey/i.test(err.message)
       ? err.message
       : 'Erro interno do servidor';
-  res.status(500).json({ error: message });
+  res.status(status).json({ error: message });
 });
 
 export default app;

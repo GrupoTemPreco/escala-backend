@@ -1,0 +1,89 @@
+// Rotas novas da Escala (modelo do sistema da Larissa). Ficam em /api/v2 até a virada,
+// para não mexer nas rotas que a tela atual usa.
+import { Router } from 'express';
+import { z } from 'zod';
+import cadastros from './cadastros.js';
+import escalas from './escalas.js';
+import { banco, q } from '../../dados/banco.js';
+import { registrar } from '../../dados/historico.js';
+import { validar } from '../../dados/validacao.js';
+import { exigirAdmin } from '../../middleware/auth.js';
+import { REGRAS_PADRAO } from '../../motor/index.js';
+
+const v2 = Router();
+v2.use('/', cadastros);
+v2.use('/escalas', escalas);
+
+// ---------- regras da rede ----------
+const minutos = z.number().int().min(0).max(24 * 60 * 7);
+const esqRegras = z.object({
+  maxDiariaMin: minutos, interjornadaMin: minutos, repousosSemana: z.number().int().min(0).max(7),
+  maxDiasSeguidos: z.number().int().min(1).max(7), domingoJanelaSemanas: z.number().int().min(1).max(8),
+  intervaloMinAposEntrada: minutos, intervaloMaxAposEntrada: minutos,
+  pesos: z.object({ desejavel: z.number(), excesso: z.number(), variacao: z.number(), domingo: z.number() }).passthrough(),
+}).passthrough();
+
+v2.get('/regras', async (req, res, next) => {
+  try {
+    const db = await banco();
+    const r = await q(db.from('config').select('*').eq('chave', 'regras').maybeSingle());
+    res.json(r ? { ...r.valor, atualizadoEm: r.atualizado_em, atualizadoPor: r.atualizado_por } : { ...REGRAS_PADRAO, padrao: true });
+  } catch (e) { next(e); }
+});
+
+v2.put('/regras', exigirAdmin, async (req, res, next) => {
+  try {
+    const { justificativa, atualizadoEm, atualizadoPor, padrao, ...corpo } = req.body || {};
+    const valor = validar(esqRegras, corpo);
+    const db = await banco();
+    const antes = await q(db.from('config').select('*').eq('chave', 'regras').maybeSingle());
+    await q(db.from('config').upsert({ chave: 'regras', valor, atualizado_em: new Date().toISOString(), atualizado_por: req.usuario?.nome ?? null }, { onConflict: 'chave' }));
+    await registrar(req, { entidade: 'config', registro: 'regras', acao: 'alteração de regras', antes: antes?.valor ?? null, depois: valor, justificativa });
+    res.json(valor);
+  } catch (e) { next(e); }
+});
+
+// ---------- histórico ----------
+v2.get('/historico', async (req, res, next) => {
+  try {
+    const db = await banco();
+    let c = db.from('historico').select('*');
+    if (req.query.entidade) c = c.eq('entidade', String(req.query.entidade));
+    if (req.query.registro) c = c.eq('registro', String(req.query.registro));
+    const lim = Math.min(Number(req.query.limite) || 200, 1000);
+    res.json(await q(c.order('quando', { ascending: false }).limit(lim)));
+  } catch (e) { next(e); }
+});
+
+// ---------- vendas (base da demanda) ----------
+// Recebe as linhas já lidas do relatório "Análise de Venda": [[data, hora, valor, cupons], ...]
+const esqVendas = z.object({
+  unidade: z.string().min(1),
+  periodo: z.string().regex(/^\d{4}-\d{2}$/),
+  arquivo: z.string().optional(),
+  linhas: z.array(z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.number().int().min(0).max(23), z.number(), z.number()])).min(1),
+});
+
+v2.get('/vendas', async (req, res, next) => {
+  try {
+    const db = await banco();
+    let c = db.from('vendas_lotes').select('unidade_cod, periodo, origem, arquivo, importado_em, importado_por');
+    if (req.query.unidade) c = c.eq('unidade_cod', String(req.query.unidade));
+    res.json(await q(c.order('periodo')));
+  } catch (e) { next(e); }
+});
+
+v2.post('/vendas/importar', async (req, res, next) => {
+  try {
+    const v = validar(esqVendas, req.body);
+    const fora = v.linhas.find((l) => !l[0].startsWith(v.periodo));
+    if (fora) return res.status(400).json({ error: `A linha de ${fora[0]} está fora do período ${v.periodo}.` });
+    const db = await banco();
+    await q(db.from('vendas_lotes').upsert({ unidade_cod: v.unidade, periodo: v.periodo, origem: 'importado', arquivo: v.arquivo ?? null, linhas: v.linhas,
+      importado_em: new Date().toISOString(), importado_por: req.usuario?.nome ?? null }, { onConflict: 'unidade_cod,periodo,origem' }));
+    await registrar(req, { entidade: 'vendas', registro: `${v.unidade}|${v.periodo}`, acao: 'importação de vendas', resumo: `${v.linhas.length} linhas${v.arquivo ? ' de ' + v.arquivo : ''}` });
+    res.status(201).json({ unidade: v.unidade, periodo: v.periodo, linhas: v.linhas.length });
+  } catch (e) { next(e); }
+});
+
+export default v2;
