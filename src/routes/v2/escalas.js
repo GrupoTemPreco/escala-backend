@@ -75,10 +75,12 @@ const visao = async (e, req) => {
 // GET /api/v2/escalas?unidade=07&de=2026-12-01&ate=2026-12-31 (ou semana=)
 r.get('/', async (req, res, next) => {
   try {
-    const { unidade, semana, de, ate } = req.query;
-    if (!unidade) throw erro(400, 'Informe a unidade.');
+    const { unidade, semana, ate } = req.query;
+    // sem unidade: todas as unidades, a partir de 26 semanas atrás (ou de "de")
+    const de = req.query.de || (!unidade && !semana ? C.iso(new Date(Date.now() - 182 * 864e5)) : null);
     const db = await banco();
-    let c = db.from('escalas_semana').select('*').eq('unidade_cod', String(unidade));
+    let c = db.from('escalas_semana').select('*');
+    if (unidade) c = c.eq('unidade_cod', String(unidade));
     if (semana) c = c.eq('semana', String(semana));
     if (de) c = c.gte('semana', String(de));
     if (ate) c = c.lte('semana', String(ate));

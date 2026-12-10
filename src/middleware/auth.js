@@ -34,8 +34,10 @@ async function identificar(token) {
     // responsável pelo setor de RH no Hub (shell.setores.responsavel_id)
     shell.from('setores').select('id').eq('responsavel_id', uid).ilike('nome', SETOR_GESTOR).limit(1),
   ]);
-  if (errU || errP || errS) {
-    console.error('Falha ao ler permissões do Hub:', errU?.message ?? errP?.message ?? errS?.message);
+  // falha ao ler o setor não tranca ninguém fora: só deixa de dar a permissão de responsável pelo RH
+  if (errS) console.error('Falha ao ler setores do Hub:', errS.message);
+  if (errU || errP) {
+    console.error('Falha ao ler permissões do Hub:', errU?.message ?? errP?.message);
     return { status: 500, erro: 'Não foi possível conferir sua permissão.' };
   }
   if (!u) return { status: 403, erro: 'Seu usuário não está cadastrado no Hub.' };
