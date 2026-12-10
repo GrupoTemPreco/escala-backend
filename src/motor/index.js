@@ -79,7 +79,10 @@ export function montarContexto(dados, extras = {}) {
   const ocorrencias = (dados.ocorrencias || [])
     .filter((o) => o.tipo !== 'transferencia')
     .concat(extras.ocorrencias || []);
-  const colaboradores = (dados.colaboradores || [])
+  // A ordem das pessoas muda o resultado do gerador (mesma semente, ordem diferente = escala diferente).
+  // No sistema dela a lista vinha ordenada pelo id do documento; aqui garantimos a mesma ordem.
+  const colaboradores = [...(dados.colaboradores || [])]
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .filter((c) => !(extras.remover || []).includes(c.id))
     .concat((extras.adicionar || []).map((c) => ({ ...c, unidade: un.cod })));
   const feriados = dados.feriados || [];

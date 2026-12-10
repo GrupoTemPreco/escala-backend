@@ -125,3 +125,10 @@ test('rodízio de domingos: escala anterior informa o histórico', () => {
   assert.ok(ctx.pessoas.every((p) => p.hist && p.hist.conhecido === true));
   assert.ok(ctx0.pessoas.every((p) => !p.hist || p.hist.conhecido === false));
 });
+
+test('a ordem em que os colaboradores chegam do banco não muda a escala', () => {
+  const embaralhados = [...seed.colaboradores].reverse();
+  const a = gerar(montarContexto(dados()), RAPIDO);
+  const b = gerar(montarContexto(dados({ colaboradores: embaralhados })), RAPIDO);
+  assert.deepEqual(a.itens, b.itens);
+});
