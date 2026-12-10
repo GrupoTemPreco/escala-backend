@@ -75,6 +75,11 @@ export const TABELAS = {
   },
 };
 
+// Tabelas que guardam, em "extra" (jsonb), os campos que a tela usa e que não têm coluna própria
+// (ex.: coresLinha da unidade, de/para da transferência). Assim nada do que a tela grava se perde.
+const COM_EXTRA = new Set(['jornadas', 'funcoes', 'cargos', 'unidades', 'colaboradores', 'feriados', 'ocorrencias']);
+const NUNCA_EXTRA = new Set(['id', 'atualizadoEm', 'atualizadoPor', 'justificativa', 'extra']);
+
 // Campos de texto que a tela dela grava como "" e no banco ficam nulos só quando o tipo exige (data, chave estrangeira).
 const VAZIO_VIRA_NULO = new Set(['admissao', 'unidade_cod', 'cargo', 'jornada_id', 'fim', 'empresa_id']);
 
@@ -95,13 +100,19 @@ export function paraLinha(nome, obj) {
     const v = converter(obj[campo], tipo, coluna);
     if (v !== undefined) linha[coluna] = v;
   }
+  if (COM_EXTRA.has(nome)) {
+    const conhecidos = new Set(def.campos.map((c) => c[0]));
+    const extra = {};
+    for (const [k, v] of Object.entries(obj || {})) if (!conhecidos.has(k) && !NUNCA_EXTRA.has(k) && !k.startsWith('_') && v !== undefined) extra[k] = v;
+    linha.extra = extra;
+  }
   return linha;
 }
 
 // Linha do banco -> objeto do motor (campos nulos de texto voltam como "", como a tela dela espera)
 export function paraMotor(nome, linha) {
   const def = TABELAS[nome];
-  const obj = {};
+  const obj = COM_EXTRA.has(nome) && linha.extra && typeof linha.extra === 'object' ? { ...linha.extra } : {};
   for (const [campo, coluna, tipo] of def.campos) {
     if (!(coluna in linha)) continue;
     let v = linha[coluna];

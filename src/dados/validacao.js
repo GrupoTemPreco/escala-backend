@@ -23,8 +23,8 @@ export const ESQUEMAS = {
   funcoes: z.object({
     id: id.optional(), nome: z.string().min(1), demanda: z.enum(['balcao', 'caixa', 'fixa']),
     critica: z.boolean().optional(), descricao: texto.optional(), ordem: z.number().int().optional(),
-  }),
-  cargos: z.object({ id: id.optional(), nome: z.string().min(1), funcoesPadrao: z.array(z.string()).optional() }),
+  }).passthrough(),
+  cargos: z.object({ id: id.optional(), nome: z.string().min(1), funcoesPadrao: z.array(z.string()).optional() }).passthrough(),
   unidades: z.object({
     cod: id.optional(), nome: z.string().min(1), nomeERP: texto.optional(), ativa: z.boolean().optional(),
     endereco: texto.optional(), municipio: texto.optional(), uf: z.string().max(2).optional(),
@@ -34,7 +34,7 @@ export const ESQUEMAS = {
     regrasObs: texto.optional(), regrasFolga: z.array(z.object({ tipo: z.string(), pessoas: z.array(z.string()).optional() }).passthrough()).optional(),
     ordemEscala: z.array(z.string()).optional(), padrao: z.any().optional(),
     particularidades: texto.optional(), observacoes: texto.optional(), piloto: z.boolean().optional(),
-  }),
+  }).passthrough(),
   colaboradores: z.object({
     id: id.optional(), unidade: z.string().min(1), nome: z.string().min(1), cargo: z.string().optional(),
     funcoes: z.array(z.string()).optional(), contrato: texto.optional(), situacao: z.enum(['ativo', 'inativo']).optional(),
@@ -43,15 +43,15 @@ export const ESQUEMAS = {
     disponibilidade: z.object({ dias: z.array(diaSemana).optional(), ini: hhmmOuVazio.optional(), fim: hhmmOuVazio.optional() }).optional(),
     sexo: z.enum(['', 'F', 'M']).optional(), admissao: dataOuVazio.optional(), restricoes: texto.optional(),
     observacoes: texto.optional(), origem: texto.optional(), competenciasSugeridas: z.boolean().optional(), demonstrativo: z.boolean().optional(),
-  }),
+  }).passthrough(),
   feriados: z.object({
     id: id.optional(), data, nome: z.string().min(1), tipo: z.enum(['nacional', 'estadual', 'municipal', 'unidade', 'comercial']),
     uf: texto.optional(), municipio: texto.optional(), unidade: texto.optional(), fonte: texto.optional(), ativo: z.boolean().optional(),
-  }).refine((f) => f.tipo !== 'unidade' || !!f.unidade, { message: 'feriado de unidade precisa da unidade', path: ['unidade'] }),
+  }).passthrough().refine((f) => f.tipo !== 'unidade' || !!f.unidade, { message: 'feriado de unidade precisa da unidade', path: ['unidade'] }),
   ocorrencias: z.object({
     id: id.optional(), colaborador: z.string().min(1), tipo: z.string().min(1), inicio: data, fim: dataOuVazio.optional(),
     obs: texto.optional(), ativo: z.boolean().optional(),
-  }).refine((o) => !o.fim || o.fim >= o.inicio, { message: 'o fim não pode ser antes do início', path: ['fim'] }),
+  }).passthrough().refine((o) => !o.fim || o.fim >= o.inicio, { message: 'o fim não pode ser antes do início', path: ['fim'] }),
 };
 
 // Uma célula da escala: trabalho (T, com entrada e intervalo em minutos), folga (F) ou ausência (A)
@@ -68,7 +68,7 @@ export const rascunho = z.object({
   cores: z.record(z.any()).optional(),
   folgas: z.number().int().nullable().optional(),
   cfg: z.any().optional(),
-});
+}).passthrough();
 
 export const simular = z.object({
   unidade: z.string().min(1),

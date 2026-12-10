@@ -55,6 +55,17 @@ v2.get('/historico', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Registro de ações que não gravam dados (ex.: exportação de PDF/Excel), para o histórico.
+const esqLog = z.object({ entidade: z.string().min(1).max(60), registro: z.string().max(120).optional(), acao: z.string().min(1).max(300), resumo: z.any().optional(), justificativa: z.string().max(500).optional() });
+v2.post('/historico', async (req, res, next) => {
+  try {
+    const l = validar(esqLog, req.body);
+    if (!/^exporta|^impress|^download/i.test(l.acao)) return res.status(400).json({ error: 'Este registro é feito automaticamente pelo sistema.' });
+    await registrar(req, l);
+    res.status(201).json({ ok: true });
+  } catch (e) { next(e); }
+});
+
 // ---------- vendas (base da demanda) ----------
 // Recebe as linhas já lidas do relatório "Análise de Venda": [[data, hora, valor, cupons], ...]
 const esqVendas = z.object({
@@ -70,6 +81,20 @@ v2.get('/vendas', async (req, res, next) => {
     let c = db.from('vendas_lotes').select('unidade_cod, periodo, origem, arquivo, importado_em, importado_por');
     if (req.query.unidade) c = c.eq('unidade_cod', String(req.query.unidade));
     res.json(await q(c.order('periodo')));
+  } catch (e) { next(e); }
+});
+
+// Lotes com as linhas, para a tela calcular demanda e mostrar a análise de vendas.
+// origem=base: a base histórica (outubro/2026); origem=importado: relatórios importados depois.
+v2.get('/vendas/lotes', async (req, res, next) => {
+  try {
+    const db = await banco();
+    let c = db.from('vendas_lotes').select('*');
+    if (req.query.origem) c = c.eq('origem', String(req.query.origem));
+    if (req.query.unidade) c = c.eq('unidade_cod', String(req.query.unidade));
+    const ls = await q(c.order('periodo'));
+    res.json(ls.map((l) => ({ id: `${l.unidade_cod}_${l.periodo}`, unidade: l.unidade_cod, periodo: l.periodo, origem: l.origem, arquivo: l.arquivo,
+      linhas: l.linhas, importadoEm: l.importado_em, importadoPor: l.importado_por })));
   } catch (e) { next(e); }
 });
 

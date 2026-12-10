@@ -38,6 +38,7 @@ before(async () => {
     create schema escala;`);
   await db.sql(fs.readFileSync(new URL('../sql/006_escala_larissa.sql', import.meta.url), 'utf8'));
   await db.sql(fs.readFileSync(new URL('../sql/007_rascunhos_por_pessoa.sql', import.meta.url), 'utf8'));
+  await db.sql(fs.readFileSync(new URL('../sql/008_campos_extras.sql', import.meta.url), 'utf8'));
   const ins = async (tabela, nome, objs) => { for (const o of objs) await db.from(tabela).insert(paraLinha(nome, o)); };
   await ins('jornadas', 'jornadas', Object.values(seed.jornadas));
   await ins('funcoes', 'funcoes', seed.funcoes.map((f, i) => ({ ...f, ordem: i })));
@@ -199,4 +200,26 @@ test('importar vendas do período', { skip: pular }, async () => {
   assert.equal(r.status, 201, JSON.stringify(r.corpo));
   const fora = await api('POST', '/vendas/importar', { unidade: '02', periodo: '2026-11', linhas: [['2026-10-03', 9, 1, 1]] });
   assert.equal(fora.status, 400);
+});
+
+test('campos da tela sem coluna própria não se perdem (cores do pincel, de/para)', { skip: pular }, async () => {
+  const u = (await api('GET', '/unidades/02')).corpo;
+  const r = await api('PUT', '/unidades/02', { ...u, coresLinha: { a: 1 }, coresRotulos: ['Gerência'] });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const de = (await api('GET', '/unidades/02')).corpo;
+  assert.deepEqual(de.coresLinha, { a: 1 });
+  assert.deepEqual(de.coresRotulos, ['Gerência']);
+  const o = await api('POST', '/ocorrencias', { colaborador: seed.colaboradores[0].id, tipo: 'transferencia', inicio: '2026-12-20', fim: '2026-12-20', de: '02', para: '03' });
+  assert.equal(o.status, 201, JSON.stringify(o.corpo));
+  assert.equal(o.corpo.para, '03');
+});
+
+test('lotes de vendas com as linhas, e registro de exportação no histórico', { skip: pular }, async () => {
+  const l = await api('GET', '/vendas/lotes?origem=base');
+  assert.equal(l.status, 200);
+  assert.ok(l.corpo[0].linhas.length > 0);
+  const h = await api('POST', '/historico', { entidade: 'escalas', registro: '02_2026-12', acao: 'exportação da escala do mês (PDF)' });
+  assert.equal(h.status, 201);
+  const nao = await api('POST', '/historico', { entidade: 'escalas', acao: 'escala publicada — versão 9' });
+  assert.equal(nao.status, 400);
 });
