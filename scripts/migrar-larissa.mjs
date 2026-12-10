@@ -74,8 +74,9 @@ function upsert(tabela, chave, linhas) {
   const cols = [...new Set(linhas.flatMap((l) => Object.keys(l)))];
   const ks = Array.isArray(chave) ? chave : [chave];
   const atualiza = cols.filter((c) => !ks.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ');
-  for (let i = 0; i < linhas.length; i += 200) {
-    const bloco = linhas.slice(i, i + 200);
+  const tam = tabela === 'historico' ? 50 : 200;
+  for (let i = 0; i < linhas.length; i += tam) {
+    const bloco = linhas.slice(i, i + tam);
     out.push(`insert into escala.${tabela} (${cols.join(', ')}) values\n` +
       bloco.map((l) => '(' + cols.map((c) => lit(l[c])).join(', ') + ')').join(',\n') +
       `\non conflict (${ks.join(', ')}) do update set ${atualiza};`);
@@ -91,6 +92,8 @@ upsert('cargos', 'id', cargos.map((x) => semNulo(comAutor('cargos', x))));
 // a unidade é ligada a public.empresas pelo código, dentro do próprio banco
 upsert('unidades', 'cod', unidades.map((x) => semNulo(comAutor('unidades', x))));
 out.push(`update escala.unidades u set empresa_id = e.id from public.empresas e where e.company_code = u.cod and u.empresa_id is distinct from e.id;`);
+// nome da loja: vale o do cadastro central (public.empresas); só quem não está lá fica com o nome do sistema dela
+out.push(`update escala.unidades u set nome = e.name from public.empresas e where u.empresa_id = e.id and u.nome is distinct from e.name;`);
 upsert('colaboradores', 'id', colaboradores.map((x) => semNulo(comAutor('colaboradores', x))));
 upsert('calendario_feriados', 'id', feriados.map((x) => semNulo(comAutor('feriados', x))));
 upsert('ocorrencias', 'id', ocorrencias.map((x) => semNulo(comAutor('ocorrencias', x))));
