@@ -111,6 +111,15 @@ upsert('historico', 'id', historico.map((h) => ({
   justificativa: h.justificativa || null, resumo: h.resumo == null ? null : typeof h.resumo === 'string' ? h.resumo : JSON.stringify(h.resumo),
   usuario_nome: h.quem || 'Sistema da Larissa', uid_antigo: h.uid || null,
 })));
+// rascunhos vão para escala.rascunhos (um por pessoa; os do sistema dela ficam com o dono 'sistema-antigo')
+out.push(`insert into escala.rascunhos (escala_id, dono, dono_nome, itens, travas, cores, folgas, cfg, origem, resumo, base_versao, atualizado_em)
+select id, 'sistema-antigo', 'Sistema da Larissa', rascunho->'itens', coalesce(rascunho->'travas', '[]'), coalesce(rascunho->'cores', '{}'),
+       (rascunho->>'folgas')::integer, rascunho->'cfg', coalesce(rascunho->>'origem', 'sistema antigo'), rascunho->'resumo', versoes,
+       coalesce((rascunho->>'em')::timestamptz, now())
+from escala.escalas_semana where rascunho is not null and rascunho ? 'itens'
+on conflict (escala_id, dono) do update set itens = excluded.itens, travas = excluded.travas, cores = excluded.cores, folgas = excluded.folgas,
+  cfg = excluded.cfg, origem = excluded.origem, resumo = excluded.resumo, base_versao = excluded.base_versao, atualizado_em = excluded.atualizado_em;`);
+out.push(`update escala.escalas_semana set rascunho = null where rascunho is not null;`);
 out.push('commit;');
 fs.writeFileSync(saida, out.join('\n\n') + '\n');
 

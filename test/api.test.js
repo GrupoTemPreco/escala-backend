@@ -14,7 +14,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'teste';
 
 const require = createRequire(import.meta.url);
 const seed = require('./fixtures/seed.cjs');
-let srv, base, db, usuario = { id: null, nome: 'Teste RH', isAdmin: false, podeConfigurar: false };
+let srv, base, db, usuario = { id: 'u-larissa', nome: 'Teste RH', isAdmin: false, podeConfigurar: false };
 
 async function api(metodo, caminho, corpo) {
   const r = await fetch(base + caminho, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
@@ -37,6 +37,7 @@ before(async () => {
     insert into public.empresas (company_code, company_name, group_name, name) values ('02', 'Loja Dois', 'Teste', 'Loja Dois');
     create schema escala;`);
   await db.sql(fs.readFileSync(new URL('../sql/006_escala_larissa.sql', import.meta.url), 'utf8'));
+  await db.sql(fs.readFileSync(new URL('../sql/007_rascunhos_por_pessoa.sql', import.meta.url), 'utf8'));
   const ins = async (tabela, nome, objs) => { for (const o of objs) await db.from(tabela).insert(paraLinha(nome, o)); };
   await ins('jornadas', 'jornadas', Object.values(seed.jornadas));
   await ins('funcoes', 'funcoes', seed.funcoes.map((f, i) => ({ ...f, ordem: i })));
@@ -101,38 +102,70 @@ test('regras da rede: só admin ou responsável pelo RH altera', { skip: pular }
   assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
 });
 
-test('simular grava rascunho de duas semanas, a segunda usando a primeira', { skip: pular }, async () => {
+const comoGestor = async (f) => { const u = usuario; usuario = { ...u, podeConfigurar: true }; try { return await f(); } finally { usuario = u; } };
+const comoOutra = async (f) => { const u = usuario; usuario = { id: 'u-gerente', nome: 'Gerente', isAdmin: false, podeConfigurar: false }; try { return await f(); } finally { usuario = u; } };
+
+test('simular grava o MEU rascunho de duas semanas, a segunda usando a primeira', { skip: pular }, async () => {
   const r = await api('POST', '/escalas/simular', { unidade: '02', semanas: [SEMANA, '2026-12-21'], semente: 5 });
   assert.equal(r.status, 200, JSON.stringify(r.corpo));
   assert.equal(r.corpo.semanas.length, 2);
   const e = await api('GET', '/escalas/' + ID);
-  assert.equal(e.corpo.rascunho.origem, 'simulação');
-  assert.equal(Object.keys(e.corpo.rascunho.itens).length, seed.colaboradores.length);
+  assert.equal(e.corpo.meuRascunho.origem, 'simulação');
+  assert.equal(e.corpo.meuRascunho.dono, 'u-larissa');
+  assert.equal(Object.keys(e.corpo.meuRascunho.itens).length, seed.colaboradores.length);
+});
+
+test('o rascunho de outra pessoa não mexe no meu', { skip: pular }, async () => {
+  const antes = (await api('GET', '/escalas/' + ID)).corpo.meuRascunho.itens;
+  await comoOutra(() => api('POST', '/escalas/simular', { unidade: '02', semanas: [SEMANA], semente: 777 }));
+  const depois = await api('GET', '/escalas/' + ID);
+  assert.deepEqual(depois.corpo.meuRascunho.itens, antes);
+  assert.equal(depois.corpo.outrosRascunhos.length, 1);
+  assert.equal(depois.corpo.outrosRascunhos[0].donoNome, 'Gerente');
 });
 
 test('simular de novo mantendo os dias travados', { skip: pular }, async () => {
   const e = (await api('GET', '/escalas/' + ID)).corpo;
   const id0 = seed.colaboradores[0].id;
-  const itens = structuredClone(e.rascunho.itens);
+  const itens = structuredClone(e.meuRascunho.itens);
   itens[id0][2] = { t: 'F' };
   const s = await api('PUT', `/escalas/${ID}/rascunho`, { itens, travas: [`${id0}|2`] });
   assert.equal(s.status, 200, JSON.stringify(s.corpo));
   const r = await api('POST', '/escalas/simular', { unidade: '02', semanas: [SEMANA], semente: 99, manter: true });
-  assert.deepEqual(r.corpo.semanas[0].rascunho.itens[id0][2], { t: 'F' });
+  assert.deepEqual(r.corpo.semanas[0].meuRascunho.itens[id0][2], { t: 'F' });
 });
 
-test('publicar: exige justificativa se houver bloqueio e cria versão 1', { skip: pular }, async () => {
-  const sem = await api('POST', `/escalas/${ID}/publicar`, {});
-  if (sem.status === 422 && sem.corpo.precisaJustificativa) {
-    const ok = await api('POST', `/escalas/${ID}/publicar`, { justificativa: 'teste com pendências' });
-    assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
-    assert.equal(ok.corpo.publicada.status, 'publicada com pendências');
-  } else assert.equal(sem.status, 200, JSON.stringify(sem.corpo));
+test('só admin ou responsável pelo RH publica', { skip: pular }, async () => {
+  const r = await api('POST', `/escalas/${ID}/publicar`, { justificativa: 'x' });
+  assert.equal(r.status, 403);
+});
+
+test('publicar: exige justificativa se houver bloqueio, cria versão 1 e apaga o rascunho publicado', { skip: pular }, async () => {
+  await comoGestor(async () => {
+    const sem = await api('POST', `/escalas/${ID}/publicar`, {});
+    if (sem.status === 422 && sem.corpo.precisaJustificativa) {
+      const ok = await api('POST', `/escalas/${ID}/publicar`, { justificativa: 'teste com pendências' });
+      assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+      assert.equal(ok.corpo.publicada.status, 'publicada com pendências');
+    } else assert.equal(sem.status, 200, JSON.stringify(sem.corpo));
+  });
   const e = (await api('GET', '/escalas/' + ID)).corpo;
   assert.equal(e.versoes, 1);
-  assert.equal(e.rascunho, null);
-  const vs = await api('GET', `/escalas/${ID}/versoes`);
-  assert.equal(vs.corpo.length, 1);
+  assert.equal(e.meuRascunho, null);
+  assert.equal(e.outrosRascunhos.length, 1); // o da outra pessoa continua
+  assert.equal((await api('GET', `/escalas/${ID}/versoes`)).corpo.length, 1);
+});
+
+test('rascunho feito antes da última publicação pede confirmação', { skip: pular }, async () => {
+  const r = await comoGestor(() => api('POST', `/escalas/${ID}/publicar`, { de: 'u-gerente', justificativa: 'x' }));
+  assert.equal(r.status, 409);
+  assert.equal(r.corpo.precisaConfirmar, true);
+});
+
+test('copiar a publicada para o meu rascunho', { skip: pular }, async () => {
+  const r = await api('POST', `/escalas/${ID}/rascunho/copiar`, { de: 'publicada' });
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  assert.equal(r.corpo.meuRascunho.baseVersao, 1);
 });
 
 test('publicar sem um colaborador ativo é barrado (incidente da loja 07)', { skip: pular }, async () => {
@@ -140,15 +173,15 @@ test('publicar sem um colaborador ativo é barrado (incidente da loja 07)', { sk
   const itens = structuredClone(e.publicada.itens);
   delete itens[seed.colaboradores[3].id];
   await api('PUT', `/escalas/${ID}/rascunho`, { itens });
-  const r = await api('POST', `/escalas/${ID}/publicar`, { justificativa: 'x' });
+  const r = await comoGestor(() => api('POST', `/escalas/${ID}/publicar`, { justificativa: 'x' }));
   assert.equal(r.status, 422);
   assert.match(r.corpo.error, /fora da escala/);
 });
 
-test('restaurar versão volta como rascunho', { skip: pular }, async () => {
+test('restaurar versão vira o meu rascunho', { skip: pular }, async () => {
   const r = await api('POST', `/escalas/${ID}/versoes/1/restaurar`, {});
   assert.equal(r.status, 200);
-  assert.equal(r.corpo.rascunho.origem, 'restaurada da versão 1');
+  assert.equal(r.corpo.meuRascunho.origem, 'restaurada da versão 1');
   const v = await api('POST', `/escalas/${ID}/validar`, {});
   assert.equal(v.status, 200);
   assert.deepEqual(v.corpo.faltando, []);
