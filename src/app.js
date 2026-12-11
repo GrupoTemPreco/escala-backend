@@ -23,9 +23,14 @@ const origensPermitidas = (process.env.CORS_ORIGENS || 'https://escala-frontend-
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean);
+// Aceita "*" no meio do endereço, ex.: https://escala-frontend-*-grupotemprecos-projects.vercel.app
+// (cada deploy de prévia da Vercel tem um endereço próprio). O "*" vale só letras, números e hífen.
+const regraOrigem = (o) => (o.includes('*') ? new RegExp('^' + o.split('*').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[a-z0-9-]+') + '$') : null);
+const padroes = origensPermitidas.map(regraOrigem).filter(Boolean);
+export const origemPermitida = (origem) => !origem || origensPermitidas.includes(origem) || padroes.some((r) => r.test(origem));
 app.use(
   cors({
-    origin: (origem, cb) => cb(null, !origem || origensPermitidas.includes(origem)),
+    origin: (origem, cb) => cb(null, origemPermitida(origem)),
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
