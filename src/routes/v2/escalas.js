@@ -240,7 +240,13 @@ r.post('/:id/versoes/:n/restaurar', async (req, res, next) => {
 // Simular: gera as semanas marcadas no MEU rascunho. As semanas seguintes usam o resultado das anteriores.
 r.post('/simular', async (req, res, next) => {
   try {
-    const o = validar(esqSimular, req.body);
+    res.json(await simularSemanas(req, validar(esqSimular, req.body)));
+  } catch (e) { next(e); }
+});
+
+// Também usado pelo assistente de IA (proposta "simular" confirmada): grava no rascunho de req.usuario.
+export async function simularSemanas(req, o) {
+  {
     const semanas = [...new Set(o.semanas)].sort();
     const ruim = semanas.find((s) => !ehSegunda(s));
     if (ruim) throw erro(400, `${ruim} não é segunda-feira.`);
@@ -273,8 +279,8 @@ r.post('/simular', async (req, res, next) => {
       anteriores[s] = g.itens;
       resultado.push({ id, semana: s, meuRascunho: rasc, alertas: g.relatorio.alertas });
     }
-    res.json({ semente: semente0, semanas: resultado });
-  } catch (e) { next(e); }
-});
+    return { semente: semente0, semanas: resultado };
+  }
+}
 
 export default r;

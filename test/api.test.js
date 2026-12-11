@@ -39,6 +39,10 @@ before(async () => {
   await db.sql(fs.readFileSync(new URL('../sql/006_escala_larissa.sql', import.meta.url), 'utf8'));
   await db.sql(fs.readFileSync(new URL('../sql/007_rascunhos_por_pessoa.sql', import.meta.url), 'utf8'));
   await db.sql(fs.readFileSync(new URL('../sql/008_campos_extras.sql', import.meta.url), 'utf8'));
+  await db.sql(fs.readFileSync(new URL('../sql/004_assistente.sql', import.meta.url), 'utf8'));
+  await db.sql(`alter table escala.ia_conversas add column if not exists user_id uuid, add column if not exists user_nome text, add column if not exists oculta boolean not null default false;
+    alter table escala.ia_propostas add column if not exists decidido_por uuid, add column if not exists decidido_por_nome text;`);
+  await db.sql(fs.readFileSync(new URL('../sql/011_assistente_v2.sql', import.meta.url), 'utf8'));
 
   const ins = async (tabela, nome, objs) => { for (const o of objs) await db.from(tabela).insert(paraLinha(nome, o)); };
   await ins('jornadas', 'jornadas', Object.values(seed.jornadas));
@@ -235,4 +239,106 @@ test('excluir relatório de vendas: só admin ou responsável pelo RH, e sai da 
   assert.ok(d.corpo.lotes.some((l) => l.unidade === '02' && l.periodo === '2026-10'));
   const de_novo = await comoGestor(() => api('DELETE', '/vendas/lotes/02/2026-11'));
   assert.equal(de_novo.status, 404);
+});
+
+
+// ---------- assistente de IA (modelo falso: roteiro de chamadas de ferramenta) ----------
+function modeloRoteiro(passos) {
+  let i = 0;
+  const chamadas = [];
+  const fn = async ({ mensagens, ferramentas }) => {
+    chamadas.push({ mensagens: [...mensagens], ferramentas });
+    const p = passos[i++] || { texto: 'ok' };
+    if (p.ferramenta) return { content: [{ type: 'tool_use', id: 't' + i, name: p.ferramenta, input: p.entrada }], stop_reason: 'tool_use', modelo: 'falso', usage: { input_tokens: 10, output_tokens: 5 } };
+    return { content: [{ type: 'text', text: p.texto }], stop_reason: 'end_turn', modelo: 'falso', usage: { input_tokens: 10, output_tokens: 5 } };
+  };
+  fn.chamadas = chamadas;
+  return fn;
+}
+async function comModelo(passos, f) {
+  const { usarResponder } = await import('../src/routes/v2/assistente.js');
+  const { responder } = await import('../src/services/assistente/agente.js');
+  const m = modeloRoteiro(passos);
+  usarResponder((args) => responder({ ...args, chamarModelo: m }));
+  try { return { r: await f(), m }; } finally { usarResponder(null); }
+}
+
+test('assistente: consulta colaboradores e propõe regra de folga; só grava ao confirmar', { skip: pular }, async () => {
+  const antes = usuario;
+  usuario = { id: '00000000-0000-4000-8000-0000000000aa', nome: 'Teste RH', isAdmin: false, podeConfigurar: false };
+  try {
+    const c = await api('POST', '/assistente/conversas', { modo: 'regras', unidade: '02' });
+    assert.equal(c.status, 201);
+    const { r, m } = await comModelo([
+      { ferramenta: 'consultar_colaboradores', entrada: { unidade: '2' } },
+      { ferramenta: 'propor_regras_folga', entrada: { unidade: '02', resumo: 'A e B não folgam juntos', regras: [{ tipo: 'naoJuntos', pessoas: ['demo02-01', 'Balconista B (demonstrativo)'], forca: 'obrigatoria', motivo: 'destaques' }] } },
+      { texto: 'Preparei o cartão. Confirme para gravar.' },
+    ], () => api('POST', `/assistente/conversas/${c.corpo.id}/mensagens`, { texto: 'A e B não podem folgar juntos', contexto: { unidade: '02', semana: SEMANA } }));
+    assert.equal(r.status, 200, JSON.stringify(r.corpo));
+    assert.equal(r.corpo.propostas.length, 1);
+    const resCol = JSON.parse(m.chamadas[1].mensagens.at(-1).content[0].content);
+    assert.ok(resCol.colaboradores.some((x) => x.codigo === 'demo02-01'), 'consulta trouxe colaboradores (loja "2" vira 02)');
+    assert.match(m.chamadas[0].mensagens.at(-1).content[0].text, /loja escolhida no topo: 02/);
+    const p = r.corpo.propostas[0];
+    assert.deepEqual(p.payload.regras[0].pessoas, ['demo02-01', 'demo02-02'], 'nome vira código');
+    let u = await api('GET', '/unidades/02');
+    const n0 = (u.corpo.regrasFolga || []).length;
+    const ok = await api('POST', `/assistente/propostas/${p.id}/confirmar`);
+    assert.equal(ok.status, 200, JSON.stringify(ok.corpo));
+    assert.equal(ok.corpo.status, 'confirmada');
+    u = await api('GET', '/unidades/02');
+    assert.equal(u.corpo.regrasFolga.length, n0 + 1);
+    const de_novo = await api('POST', `/assistente/propostas/${p.id}/confirmar`);
+    assert.equal(de_novo.status, 409);
+    const conv = await api('GET', `/assistente/conversas/${c.corpo.id}`);
+    assert.deepEqual(conv.corpo.mensagens.map((x) => x.papel), ['user', 'assistant'], 'tela só vê textos');
+  } finally { usuario = antes; }
+});
+
+test('assistente: regra inválida volta como erro para o modelo corrigir', { skip: pular }, async () => {
+  const antes = usuario;
+  usuario = { id: '00000000-0000-4000-8000-0000000000aa', nome: 'Teste RH' };
+  try {
+    const c = await api('POST', '/assistente/conversas', { modo: 'regras' });
+    const { r, m } = await comModelo([
+      { ferramenta: 'propor_regras_folga', entrada: { unidade: '02', resumo: 'x', regras: [{ tipo: 'naoJuntos', pessoas: ['demo02-01'], forca: 'obrigatoria' }] } },
+      { texto: 'Preciso de mais uma pessoa.' },
+    ], () => api('POST', `/assistente/conversas/${c.corpo.id}/mensagens`, { texto: 'regra' }));
+    assert.equal(r.status, 200);
+    assert.equal(r.corpo.propostas.length, 0);
+    const res = m.chamadas[1].mensagens.at(-1).content[0];
+    assert.equal(res.is_error, true);
+    assert.match(res.content, /pelo menos 2/);
+  } finally { usuario = antes; }
+});
+
+test('assistente: simulação vai para o rascunho de quem confirmou e nunca publica', { skip: pular }, async () => {
+  const antes = usuario;
+  usuario = { id: '00000000-0000-4000-8000-0000000000bb', nome: 'Gerente' };
+  try {
+    const c = await api('POST', '/assistente/conversas', { modo: 'escala', unidade: '02' });
+    const { r } = await comModelo([
+      { ferramenta: 'propor_simulacao', entrada: { unidade: '02', semanas: ['2026-12-23'], resumo: 'Gerar a semana de 21/12' } },
+      { texto: 'Confirme o cartão.' },
+    ], () => api('POST', `/assistente/conversas/${c.corpo.id}/mensagens`, { texto: 'gera a semana do natal' }));
+    const p = r.corpo.propostas[0];
+    assert.deepEqual(p.payload.semanas, ['2026-12-21'], 'data vira a segunda');
+    const pubAntes = (await api('GET', '/escalas/02_2026-12-21')).corpo?.versoes || 0;
+    // outra pessoa não decide a proposta
+    usuario = { id: '00000000-0000-4000-8000-0000000000cc', nome: 'Outro' };
+    assert.equal((await api('POST', `/assistente/propostas/${p.id}/confirmar`)).status, 404);
+    usuario = { id: '00000000-0000-4000-8000-0000000000bb', nome: 'Gerente' };
+    const ok = await api('POST', `/assistente/propostas/${p.id}/confirmar`);
+    assert.equal(ok.corpo.status, 'confirmada', JSON.stringify(ok.corpo));
+    const e = await api('GET', '/escalas/02_2026-12-21');
+    assert.ok(e.corpo.meuRascunho?.itens, 'rascunho criado');
+    assert.equal(e.corpo.versoes || 0, pubAntes, 'nada publicado');
+    // a consulta da escala pelo assistente enxerga o rascunho dela
+    const c2 = await api('POST', '/assistente/conversas', { modo: 'duvidas' });
+    const { m } = await comModelo([{ ferramenta: 'consultar_escala', entrada: { unidade: '02', semana: '2026-12-21', qual: 'rascunho' } }, { texto: 'ok' }],
+      () => api('POST', `/assistente/conversas/${c2.corpo.id}/mensagens`, { texto: 'como ficou?' }));
+    const res = JSON.parse(m.chamadas[1].mensagens.at(-1).content[0].content);
+    assert.equal(res.mostrando, 'rascunho');
+    assert.ok(res.pessoas.length > 0 && res.pessoas[0].dias.length === 7);
+  } finally { usuario = antes; }
 });

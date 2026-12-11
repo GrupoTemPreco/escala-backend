@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import cadastros from './cadastros.js';
 import escalas from './escalas.js';
+import assistente from './assistente.js';
 import { banco, q } from '../../dados/banco.js';
 import { registrar } from '../../dados/historico.js';
 import { validar } from '../../dados/validacao.js';
@@ -14,6 +15,7 @@ import { lotesDemanda } from '../../dados/vendas.js';
 const v2 = Router();
 v2.use('/', cadastros);
 v2.use('/escalas', escalas);
+v2.use('/assistente', assistente);
 
 // ---------- regras da rede ----------
 const minutos = z.number().int().min(0).max(24 * 60 * 7);

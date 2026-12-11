@@ -29,6 +29,8 @@ function recortarHistorico(mensagens) {
 function contextoEmTexto(contexto) {
   if (!contexto) return '';
   const partes = [];
+  if (contexto.unidade) partes.push(`loja escolhida no topo: ${contexto.unidade}${contexto.unidade_nome ? ` (${contexto.unidade_nome})` : ''}`);
+  if (contexto.semana) partes.push(`semana na tela: ${contexto.semana}`);
   if (contexto.loja_id) partes.push(`loja aberta na tela: id ${contexto.loja_id}${contexto.loja_nome ? ` (${contexto.loja_nome})` : ''}`);
   if (contexto.mes && contexto.ano) partes.push(`mês na tela: ${String(contexto.mes).padStart(2, '0')}/${contexto.ano}`);
   if (contexto.tela) partes.push(`tela: ${contexto.tela}`);
@@ -47,8 +49,10 @@ function contextoEmTexto(contexto) {
  * @param {Function} [p.chamarModelo] injetável para testes
  * @returns {{ novas: Array<{mensagem, uso, modelo}>, texto: string, propostas: number[] }}
  */
-export async function responder({ historico, texto, contexto, conversaId, chamarModelo = chamarModeloReal }) {
-  instrucoesCache ??= montarInstrucoes();
+export async function responder({ historico, texto, contexto, conversaId, chamarModelo = chamarModeloReal, instrucoes, definicoes = DEFINICOES, executar = executarFerramenta }) {
+  // instrucoes/definicoes/executar: o assistente novo (v2) passa os seus; sem eles, vale o antigo.
+  if (!instrucoes) instrucoesCache ??= montarInstrucoes();
+  const sistema = instrucoes || instrucoesCache;
   const novas = [];
   const propostas = [];
 
@@ -57,7 +61,7 @@ export async function responder({ historico, texto, contexto, conversaId, chamar
   const conversa = [...recortarHistorico(historico), msgUsuario];
 
   for (let passo = 0; passo < MAX_PASSOS; passo++) {
-    const resp = await chamarModelo({ instrucoes: instrucoesCache, ferramentas: DEFINICOES, mensagens: conversa });
+    const resp = await chamarModelo({ instrucoes: sistema, ferramentas: definicoes, mensagens: conversa });
     const msgAssistente = { role: 'assistant', content: resp.content };
     conversa.push(msgAssistente);
     novas.push({
@@ -76,7 +80,7 @@ export async function responder({ historico, texto, contexto, conversaId, chamar
 
     const resultados = [];
     for (const c of chamadas) {
-      const r = await executarFerramenta(c.name, c.input, { conversaId, contexto });
+      const r = await executar(c.name, c.input, { conversaId, contexto });
       if (r?.proposta_id) propostas.push(r.proposta_id);
       let conteudo = JSON.stringify(r);
       if (conteudo.length > MAX_CHARS_RESULTADO) conteudo = conteudo.slice(0, MAX_CHARS_RESULTADO) + '…(cortado)';
