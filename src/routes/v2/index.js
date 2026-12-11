@@ -9,6 +9,8 @@ import { registrar } from '../../dados/historico.js';
 import { validar } from '../../dados/validacao.js';
 import { exigirGestor } from '../../middleware/auth.js';
 import { REGRAS_PADRAO } from '../../motor/index.js';
+import { lotesDemanda, SEMANAS_ERP } from '../../dados/vendas.js';
+import { paraMotor } from '../../dados/mapa.js';
 
 const v2 = Router();
 v2.use('/', cadastros);
@@ -81,6 +83,17 @@ v2.get('/vendas', async (req, res, next) => {
     let c = db.from('vendas_lotes').select('unidade_cod, periodo, origem, arquivo, importado_em, importado_por');
     if (req.query.unidade) c = c.eq('unidade_cod', String(req.query.unidade));
     res.json(await q(c.order('periodo')));
+  } catch (e) { next(e); }
+});
+
+// Vendas que a demanda usa (todas as unidades): volume diário do ERP das últimas semanas, distribuído por hora
+// com o formato da venda por hora real; onde há venda por hora real no mês, ela vale. É o que a tela e o back usam.
+v2.get('/vendas/demanda', async (req, res, next) => {
+  try {
+    const db = await banco();
+    const [us, fs] = await Promise.all([q(db.from('unidades').select('*')), q(db.from('calendario_feriados').select('*'))]);
+    const unidades = us.map((r) => paraMotor('unidades', r));
+    res.json({ semanasErp: SEMANAS_ERP, lotes: await lotesDemanda(unidades, fs.map((r) => paraMotor('feriados', r))) });
   } catch (e) { next(e); }
 });
 

@@ -1,7 +1,8 @@
 // Leitura dos dados que o motor precisa, já no formato do motor.
 import { banco, q } from './banco.js';
 import { paraMotor } from './mapa.js';
-import { mesclarLotes, core as C } from '../motor/index.js';
+import { core as C } from '../motor/index.js';
+import { lotesDemanda } from './vendas.js';
 
 export const idEscala = (cod, semana) => `${cod}_${semana}`;
 
@@ -30,31 +31,31 @@ export async function lerEscala(id) {
 // Tudo o que o motor precisa para uma unidade (as semanas anteriores entram à parte).
 export async function lerBaseUnidade(cod) {
   const db = await banco();
-  const [unidade, colabs, jornadas, funcoes, feriados, regrasRede, lotes] = await Promise.all([
+  const [unidade, colabs, jornadas, funcoes, feriadosL, regrasRede] = await Promise.all([
     lerUnidade(cod),
     q(db.from('colaboradores').select('*').eq('unidade_cod', cod)),
     q(db.from('jornadas').select('*')),
     q(db.from('funcoes').select('*')),
     q(db.from('calendario_feriados').select('*')),
     lerRegrasRede(),
-    q(db.from('vendas_lotes').select('*').eq('unidade_cod', cod)),
   ]);
   if (!unidade) return null;
+  const feriados = feriadosL.map((r) => paraMotor('feriados', r));
   const colaboradores = colabs.map((r) => paraMotor('colaboradores', r));
   const ids = colaboradores.map((c) => c.id);
   const ocorrencias = ids.length
     ? (await q(db.from('ocorrencias').select('*').in('colaborador_id', ids))).map((r) => paraMotor('ocorrencias', r))
     : [];
-  const conv = (l) => ({ unidade: l.unidade_cod, periodo: l.periodo, arquivo: l.arquivo, linhas: l.linhas });
   return {
     unidade,
     colaboradores,
     jornadas: Object.fromEntries(jornadas.map((r) => paraMotor('jornadas', r)).map((j) => [j.id, j])),
     funcoes: funcoes.map((r) => paraMotor('funcoes', r)),
-    feriados: feriados.map((r) => paraMotor('feriados', r)),
+    feriados,
     ocorrencias,
     regrasRede,
-    lotes: mesclarLotes(lotes.filter((l) => l.origem === 'base').map(conv), lotes.filter((l) => l.origem !== 'base').map(conv)),
+    // mesma fonte que a tela usa (GET /api/v2/vendas/demanda), para o back validar igual ao que a tela simulou
+    lotes: await lotesDemanda([unidade], feriados),
   };
 }
 

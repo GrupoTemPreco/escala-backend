@@ -25,6 +25,7 @@ export function criarBancoLocal(connectionString) {
     is(c, v) { this.filtros.push([c, 'is', v]); return this; }
     order(c, o = {}) { this.ordem.push(`${c} ${o.ascending === false ? 'desc' : 'asc'}`); return this; }
     limit(n) { this.lim = n; return this; }
+    range(a, b) { this.offset = a; this.lim = b - a + 1; return this; }
     single() { this.modo = 'single'; return this; }
     maybeSingle() { this.modo = 'maybe'; return this; }
     insert(v) { this.op = 'insert'; this.valores = Array.isArray(v) ? v : [v]; return this; }
@@ -48,6 +49,7 @@ export function criarBancoLocal(connectionString) {
         sql = `select ${this.colunas === '*' ? '*' : this.colunas.split(',').map((c) => `"${c.trim()}"`).join(', ')} from ${T}` + this.montarWhere(params);
         if (this.ordem.length) sql += ' order by ' + this.ordem.join(', ');
         if (this.lim) sql += ` limit ${this.lim}`;
+        if (this.offset) sql += ` offset ${this.offset}`;
       } else if (this.op === 'insert' || this.op === 'upsert') {
         const cols = [...new Set(this.valores.flatMap((l) => Object.keys(l)))];
         const linhas = this.valores.map((l) => '(' + cols.map((c) => { if (!(c in l)) return 'default'; params.push(this.valor(l[c])); return `$${params.length}`; }).join(', ') + ')');

@@ -29,7 +29,7 @@ before(async () => {
   db = criarBancoLocal(URL_TESTE);
   usarBanco(db);
   // banco limpo: empresas de mentira + schema escala (006)
-  await db.sql(`drop schema if exists escala cascade; drop table if exists public.empresas;
+  await db.sql(`drop schema if exists escala cascade; drop table if exists public.empresas; drop table if exists public.vendas_por_usuario;
     do $$ begin create role anon nologin; exception when duplicate_object then null; end $$;
     do $$ begin create role authenticated nologin; exception when duplicate_object then null; end $$;
     do $$ begin create role service_role nologin; exception when duplicate_object then null; end $$;
@@ -39,6 +39,11 @@ before(async () => {
   await db.sql(fs.readFileSync(new URL('../sql/006_escala_larissa.sql', import.meta.url), 'utf8'));
   await db.sql(fs.readFileSync(new URL('../sql/007_rascunhos_por_pessoa.sql', import.meta.url), 'utf8'));
   await db.sql(fs.readFileSync(new URL('../sql/008_campos_extras.sql', import.meta.url), 'utf8'));
+  // vendas do ERP (fictícias): tabela do financeiro + view da Escala
+  await db.sql(`create table public.vendas_por_usuario (id bigserial primary key, business_unit text, usuario text, data date, amount numeric, qtd_vendas integer);
+    insert into public.vendas_por_usuario (business_unit, usuario, data, amount, qtd_vendas)
+    select '2', 'x', d::date, 9000, 300 from generate_series(current_date - 30, current_date - 1, '1 day') d;`);
+  await db.sql(fs.readFileSync(new URL('../sql/009_vendas_erp.sql', import.meta.url), 'utf8'));
   const ins = async (tabela, nome, objs) => { for (const o of objs) await db.from(tabela).insert(paraLinha(nome, o)); };
   await ins('jornadas', 'jornadas', Object.values(seed.jornadas));
   await ins('funcoes', 'funcoes', seed.funcoes.map((f, i) => ({ ...f, ordem: i })));
@@ -222,4 +227,17 @@ test('lotes de vendas com as linhas, e registro de exportação no histórico', 
   assert.equal(h.status, 201);
   const nao = await api('POST', '/historico', { entidade: 'escalas', acao: 'escala publicada — versão 9' });
   assert.equal(nao.status, 400);
+});
+
+test('demanda usa o volume diário do ERP com o formato por hora da venda real', { skip: pular }, async () => {
+  const r = await api('GET', '/vendas/demanda');
+  assert.equal(r.status, 200, JSON.stringify(r.corpo));
+  const erp = r.corpo.lotes.filter((l) => l.unidade === '02' && l.origem === 'erp');
+  assert.ok(erp.length >= 1);
+  // a soma das horas de um dia bate com o total do dia no ERP (300 cupons)
+  const dia = erp[0].linhas[0][0];
+  const soma = erp.flatMap((l) => l.linhas).filter((x) => x[0] === dia).reduce((a, x) => a + x[3], 0);
+  assert.ok(Math.abs(soma - 300) < 1, `soma ${soma}`);
+  // outubro tem venda por hora real: fica a real, não a estimada
+  assert.equal(r.corpo.lotes.find((l) => l.unidade === '02' && l.periodo === '2026-10').origem, 'base');
 });
