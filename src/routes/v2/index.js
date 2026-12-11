@@ -9,8 +9,7 @@ import { registrar } from '../../dados/historico.js';
 import { validar } from '../../dados/validacao.js';
 import { exigirGestor } from '../../middleware/auth.js';
 import { REGRAS_PADRAO } from '../../motor/index.js';
-import { lotesDemanda, SEMANAS_ERP } from '../../dados/vendas.js';
-import { paraMotor } from '../../dados/mapa.js';
+import { lotesDemanda } from '../../dados/vendas.js';
 
 const v2 = Router();
 v2.use('/', cadastros);
@@ -86,14 +85,20 @@ v2.get('/vendas', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// Vendas que a demanda usa (todas as unidades): volume diário do ERP das últimas semanas, distribuído por hora
-// com o formato da venda por hora real; onde há venda por hora real no mês, ela vale. É o que a tela e o back usam.
+// Vendas que a demanda usa (todas as unidades): base de outubro/2026 + relatórios importados (venda por hora).
 v2.get('/vendas/demanda', async (req, res, next) => {
+  try { res.json({ lotes: await lotesDemanda(null) }); } catch (e) { next(e); }
+});
+
+// Excluir um relatório de vendas (sai do cálculo da demanda e do banco). Só admin ou responsável pelo RH.
+v2.delete('/vendas/lotes/:unidade/:periodo', exigirGestor, async (req, res, next) => {
   try {
+    const origem = req.query.origem === 'base' ? 'base' : 'importado';
     const db = await banco();
-    const [us, fs] = await Promise.all([q(db.from('unidades').select('*')), q(db.from('calendario_feriados').select('*'))]);
-    const unidades = us.map((r) => paraMotor('unidades', r));
-    res.json({ semanasErp: SEMANAS_ERP, lotes: await lotesDemanda(unidades, fs.map((r) => paraMotor('feriados', r))) });
+    const apagados = await q(db.from('vendas_lotes').delete().eq('unidade_cod', req.params.unidade).eq('periodo', req.params.periodo).eq('origem', origem).select('unidade_cod, arquivo'));
+    if (!apagados?.length) return res.status(404).json({ error: 'Relatório não encontrado.' });
+    await registrar(req, { entidade: 'vendas', registro: `${req.params.unidade}|${req.params.periodo}`, acao: 'relatório de vendas excluído', resumo: `${origem}${apagados[0].arquivo ? ' · ' + apagados[0].arquivo : ''}` });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 

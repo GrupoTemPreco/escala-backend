@@ -55,7 +55,7 @@ export async function lerBaseUnidade(cod) {
     ocorrencias,
     regrasRede,
     // mesma fonte que a tela usa (GET /api/v2/vendas/demanda), para o back validar igual ao que a tela simulou
-    lotes: await lotesDemanda([unidade], feriados),
+    lotes: await lotesDemanda([unidade]),
   };
 }
 
