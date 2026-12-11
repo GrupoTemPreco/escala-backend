@@ -10,6 +10,12 @@ const { default: cors } = await import('cors');
 const { default: v2 } = await import('../../src/routes/v2/index.js');
 
 usarBanco(criarBancoLocal(process.env.DATABASE_URL));
+if (!process.env.ANTHROPIC_API_KEY) { // sem chave: assistente com modelo falso, para testar a tela
+  const { usarResponder } = await import('../../src/routes/v2/assistente.js');
+  const { responder } = await import('../../src/services/assistente/agente.js');
+  const { modeloFalso } = await import('./ia-falsa.js');
+  usarResponder((a) => responder({ ...a, chamarModelo: modeloFalso() }));
+}
 const USUARIOS = {
   'dev-gestor': { id: '00000000-0000-4000-8000-000000000001', nome: 'Larissa (teste)', email: null, isAdmin: false, responsavelRH: true, podeConfigurar: true },
   'dev-rh': { id: '00000000-0000-4000-8000-000000000002', nome: 'Gerente (teste)', email: null, isAdmin: false, responsavelRH: false, podeConfigurar: false },
